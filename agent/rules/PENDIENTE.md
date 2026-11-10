@@ -646,6 +646,8 @@ Cargar el catálogo oficial de comunas de Chile en `core_comunas` con su código
 
 **Estado**: pendiente · **Detectado**: 2026-10-08 · **Capa**: backend (contabilización de despachos) · **Esfuerzo**: M · **Criticidad**: MEDIA
 
+> **Actualización 2026-11-09:** la decisión cambió. Todo alta o vínculo de consignatario asignará `CLIENTE_NACIONAL` automáticamente (regla transversal, ver §30 y el diseño de la importación masiva de consignatarios). Con eso, lo de abajo queda como validación de respaldo al conciliar o contabilizar.
+
 Crear un consignatario en Aduana no le asigna la cuenta `CLIENTE_NACIONAL` (decisión del usuario): hoy solo se exige al editar el auxiliar desde Auxiliares (con Aduana + Contabilidad + plan de cuentas). Debe exigirse, como mínimo, antes de conciliar o contabilizar un despacho.
 
 Nota: en el DUS el consignatario solo guarda `consignee_name` (sin RUT), por lo que `TreasuryDispatchService::resolveDispatch` no puede resolver su auxiliar; hoy solo resuelve DIN.
@@ -900,3 +902,83 @@ Volver a ejecutar `security-inventory.sh`: solo el 22 queda abierto a una IP pú
 2. `fuse-demo/Dockerfile` (`FROM node:20`) y `fuse-demo/.nvmrc` (20). Si `fuse-demo` no se despliega, es lo de menor prioridad; si se despliega, pasar a `node:22.23.4`.
 
 **Criterio de aceptación.** La imagen de la API se construye y levanta con Node 22 (`node -v` dentro del contenedor ≥ 22.23.4), sus assets se construyen sin errores y no queda ningún `node:20` / `NODE_VERSION=20` en los Dockerfile de los repos.
+
+---
+
+## 29. Aduana · Columnas del listado de clientes SIGAD que no entran en la importación de consignatarios
+
+**Estado**: pendiente (revisar destino en su momento) · **Detectado**: 2026-11-09 (análisis de `docs/sigad/1101006-Clientes.xls` durante el brainstorming de la importación masiva de consignatarios desde el Portal Soporte) · **Capa**: backend + Portal Cliente · **Esfuerzo**: por definir · **Criticidad**: BAJA
+**Relacionado.** La importación de consignatarios carga solo: razón social contable (D), RUT/pasaporte (E), dirección (F), comuna (H), email (J), representantes legales de importación (K–P) y exportación (Q–V, con email nuevo), giro (AC), fono comercial (CN) y usa ACTIVO (AI) como filtro. Todo lo demás queda aquí. Cifras sobre 2.927 filas; el archivo contiene datos personales y no debe versionarse.
+
+**Bodegas del cliente (W–AB): definir entidad y cómo se relaciona con el consignatario o el auxiliar.**
+
+| Columna | Contenido | Filas con dato |
+|---|---|---|
+| W | Dirección bodega 1 | 70 |
+| X | Teléfono bodega 1 | 0 |
+| Y | Encargado bodega 1 | 3 (mezcla nombre, RUT y dirección: texto libre) |
+| Z, AA, AB | Dirección, teléfono y encargado bodega 2 | 0 |
+
+**Sector económico (AD).** Códigos propios de SIGAD: `SE9` (1.482), `900` (1.438) y 7 valores sueltos. Falta saber qué significan y si tienen equivalente en QdoorA (¿actividad económica SII?).
+
+**Contactos (AW–CL).** Hasta 8 contactos por cliente, cada uno con tipo, nombre, email, fono y celular (BA y BC vienen vacías). Tipos usados: "Contacto envío provisión", "Contacto envío factura agencia", "Contacto cuenta corriente cliente", "Contacto Comex" y "Contacto carta envío documentos". Contacto 1: 247 clientes; contacto 8: 5. Hoy el auxiliar solo tiene `email`, `phone` y `contact_note`; no hay entidad de contactos por propósito. Los fonos y celulares vienen casi siempre vacíos o en `null`.
+
+**Ejecutivos de la agencia (CQ y AK–AR).** CQ "EJECUTIVO" (1.685 filas, 25 nombres distintos) y AK/AO ejecutivo titular de importación y exportación; los reemplazos (AL–AN, AP–AR) vienen vacíos. Son usuarios de la agencia asignados al cliente: definir si se relacionan con usuarios de QdoorA.
+
+**Resto de columnas sin destino.**
+
+| Columna | Contenido | Observación |
+|---|---|---|
+| B | CODIGO | Es el RUT sin DV en 2.901 filas. No confundir con `aduana_agent_consignees.code` (tipo de documento 03/04). |
+| C | Razón social aduanera | Máximo 30 caracteres; 514 truncadas. Se usa D en su lugar. |
+| AE, AF | Días de pago importación / exportación | Solo 11 clientes con 30 días. |
+| AG | Tipo cliente | IMPORTADOR (1.471), EXPORTADOR (482), PROVEEDOR DE NAVES (6). Sin equivalente: todos se importan como CONSIGNATARIO. |
+| AH | ID_CLIENTE | RUT + correlativo de sucursal; explica los RUT repetidos. |
+| AJ | Fecha de creación en SIGAD | Formato `dd/mm/aaaa h.mm a`. |
+| AS | Categoría | ESPORADICO, BUENO, EXCELENTE, REGULAR (334 filas). |
+| AT | Comportamiento | Vacía. |
+| AU, AV | Crédito / dólar acuerdo cliente | Siempre 0. |
+| CM | Pertenece al holding | 17 filas, un solo holding. |
+| CO | Observaciones | 396 filas, texto libre (a veces el forwarder). |
+| CP | Bloqueo para aperturar | SI (2.538) / NO (389). Revisar si condiciona abrir despachos. |
+| CR | Provisiones automáticas (solo derechos + IVA) | Vacía. |
+| A, BA, BC, CS | Sin encabezado | Vacías. |
+
+**Criterio de cierre.** Cada grupo con decisión registrada (se importa en una fase posterior con su destino definido, o se descarta) y, si se importa, con su diseño en `docs/designs/`.
+
+---
+
+## 30. Contabilidad · Casos borde de la regla transversal "consignatario ⇒ cliente" (`CLIENTE_NACIONAL`)
+
+**Estado**: pendiente · **Detectado**: 2026-11-09 (brainstorming de la importación masiva de consignatarios) · **Capa**: backend + Portal Cliente · **Esfuerzo**: S–M · **Criticidad**: MEDIA
+**Relacionado.** §16 (queda absorbido por la regla nueva) · §28 pregunta 2 (factura de exportación 110).
+
+**Regla decidida (2026-11-09).** Con Aduana + Contabilidad + plan de cuentas, todo auxiliar consignatario tiene asociada la cuenta maestra `CLIENTE_NACIONAL` y su ficha muestra los roles Cliente y Consignatario. La cuenta se asigna automáticamente en todo alta o vínculo de consignatario (mantenedor, popup DIN/DUS, importación masiva). Si el plan no tiene la categoría asignada, o la cuenta no trabaja con auxiliar con RUT, la operación se bloquea con un mensaje que indica qué configurar (hoy `asegurarCuentasPorCategoria` lo omite en silencio).
+
+**Caso 1 — Reasignación de la cuenta maestra.** Si la empresa mueve `CLIENTE_NACIONAL` a otra cuenta, o crea SubCuentas bajo la cuenta que la tenía (deja de ser cuenta mayor), los auxiliares quedan asociados a la cuenta anterior. Como "es cliente" se calcula por la categoría efectiva vigente, todos los consignatarios dejan de cumplir la regla a la vez y quedan bloqueados al editarlos desde Auxiliares. Definir:
+- si la reasignación de la categoría (o la creación de la primera SubCuenta) debe migrar las asociaciones de auxiliares, o advertir antes de aplicarse con el conteo de afectados;
+- que el comando de corrección de consignatarios sin `CLIENTE_NACIONAL` sea idempotente y re-ejecutable para este caso.
+
+**Caso 2 — Cliente extranjero / factura de exportación.** Para una agencia de aduanas el consignatario es un cliente facturado en Chile, por lo que `CLIENTE_NACIONAL` aplica incluso con pasaporte. Si la agencia emite factura de exportación (110) a un cliente realmente extranjero, ese saldo debería ir a una cuenta de clientes extranjeros, y hoy no existe esa cuenta maestra. Definir si se crea una categoría (p. ej. `CLIENTE_EXTRANJERO`, clase Activo) y cómo convive con la regla "consignatario ⇒ cliente".
+
+**Corrección de consignatarios existentes sin `CLIENTE_NACIONAL` (fuera del plan de la importación masiva; va en el siguiente).** Debe ejecutarse desde el **Portal Soporte** por empresa, con **previsualización previa** (cuántos consignatarios se corrigen, cuáles quedan bloqueados y por qué) antes de aplicar. Idempotente, para re-ejecutarse tras el Caso 1.
+
+**Criterio de cierre.** Caso 1: decisión registrada y prueba Pest que cubra la reasignación (o la advertencia).
+
+---
+
+## 31. Ley 21.719 · Plazo de conservación de los respaldos de importación en S3
+
+**Estado**: pendiente (decisión con asesoría legal) · **Detectado**: 2026-11-09 (diseño de la importación masiva de consignatarios) · **Capa**: backend + infraestructura (S3) · **Esfuerzo**: S · **Criticidad**: MEDIA
+**Relacionado.** §18 (purga de datos personales de consignatarios eliminados) · skill `ley-21719-datos-personales`.
+
+Cada sesión de importación de consignatarios deja un respaldo permanente en `company/{company_id}/imports/consignees/{session_id}/` (`original.xls` + `session.json`) con RUT, nombres y correos de clientes, personas naturales y representantes legales. Es de solo lectura: nunca se reprocesa ni se usa para crear otra sesión. Hoy se conserva **sin eliminación automática**, lo que choca con el principio de plazo de conservación limitado (art. 3 de la Ley 21.719, vigente desde el 1 de diciembre de 2026).
+
+**Definir.**
+1. Finalidad declarada del respaldo (auditoría y trazabilidad de la carga) y su base de licitud.
+2. Plazo de conservación (p. ej. alineado al plazo que la agencia debe conservar su archivo de despachos) y qué pasa al vencer: eliminación o anonimización.
+3. Mecanismo: regla de ciclo de vida del bucket sobre el prefijo `imports/` o comando programado, y si se aplica también a futuros orígenes de importación.
+
+**Criterio de cierre.** Plazo y finalidad registrados, mecanismo de expiración aplicado y probado, y el aviso de privacidad o registro de actividades de tratamiento actualizado. Caso 2: decisión de negocio registrada; si se crea la categoría, con `allowed_class_codes` declarados y su efecto en la regla transversal.
+
+---
