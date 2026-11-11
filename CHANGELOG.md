@@ -4,6 +4,8 @@ Todos los cambios notables de este proyecto serán documentados en este archivo.
 
 ---
 
+- [2026-11-10] docs(soporte): regla de confirmación obligatoria con ConfirmService en Portal Soporte
+
 - [2026-11-10] docs(pendiente): importación masiva de consignatarios — columnas SIGAD sin destino, casos borde de consignatario ⇒ cliente y plazo de conservación de respaldos (§29-31)
 
 - [2026-10-22] docs(pendiente): registrar §26 para sacar Node 20 (EOL) de la imagen de qdoora-api y de fuse-demo tras el boletín de seguridad de Node de octubre 2026

@@ -171,6 +171,20 @@ PROHIBIDO `[innerHTML]` en el contenedor de alertas — solo `{{ }}`.
 ### NotificationService — Feedback Pasivo
 Mismo patrón que Portal Cliente — para éxito, información o advertencias no bloqueantes.
 
+### ConfirmService — Confirmación Obligatoria de Acciones Críticas
+TODA eliminación, creación o carga masiva, proceso grande o acción crítica o irreversible DEBE pedir confirmación con `ConfirmService.confirm()` (`src/modules/shared/confirm-dialog`).
+NUNCA uses `confirm()` nativo ni un modal propio armado a mano.
+Usa `tone: 'danger'` si la acción es destructiva y `'primary'` si solo es un proceso grande; agrega `warning` cuando sea irreversible.
+
+```ts
+// ✅ Correcto
+this._confirm.confirm({ title: '¿Cancelar la sesión?', message: '…', warning: 'Acción irreversible' })
+  .subscribe((ok) => { if (ok) this.ejecutar(); });
+
+// ❌ Incorrecto
+if (!confirm('¿Seguro?')) return;
+```
+
 ---
 
 ## 🛑 HARD REJECT — Portal Soporte
