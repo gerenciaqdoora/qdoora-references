@@ -974,6 +974,8 @@ Volver a ejecutar `security-inventory.sh`: solo el 22 queda abierto a una IP pú
 
 Cada sesión de importación de consignatarios deja un respaldo permanente en `company/{company_id}/imports/consignees/{session_id}/` (`original.xls` + `session.json`) con RUT, nombres y correos de clientes, personas naturales y representantes legales. Es de solo lectura: nunca se reprocesa ni se usa para crear otra sesión. Hoy se conserva **sin eliminación automática**, lo que choca con el principio de plazo de conservación limitado (art. 3 de la Ley 21.719, vigente desde el 1 de diciembre de 2026).
 
+**Alcance ampliado (2026-11-11).** Lo mismo ocurre con las importaciones de proveedores (`imports/suppliers/`), empleados (`imports/employees/`, RUT y nombres de trabajadores) y emisores de honorarios (`imports/issuers/`, RUT y nombres de prestadores): los tres orígenes comparten el prefijo `imports/` y el mismo respaldo permanente sin expiración. La decisión de plazo debe cubrirlos a todos.
+
 **Definir.**
 1. Finalidad declarada del respaldo (auditoría y trazabilidad de la carga) y su base de licitud.
 2. Plazo de conservación (p. ej. alineado al plazo que la agencia debe conservar su archivo de despachos) y qué pasa al vencer: eliminación o anonimización.

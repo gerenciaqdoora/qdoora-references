@@ -4,6 +4,8 @@ Todos los cambios notables de este proyecto serán documentados en este archivo.
 
 ---
 
+- [2026-11-11] docs(pendiente): ampliar §31 (conservación de respaldos de importación en S3) a proveedores, empleados y emisores
+
 - [2026-11-10] docs(soporte): regla de confirmación obligatoria con ConfirmService en Portal Soporte
 
 - [2026-11-10] docs(pendiente): importación masiva de consignatarios — columnas SIGAD sin destino, casos borde de consignatario ⇒ cliente y plazo de conservación de respaldos (§29-31)
