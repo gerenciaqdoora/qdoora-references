@@ -4,6 +4,8 @@ Todos los cambios notables de este proyecto serán documentados en este archivo.
 
 ---
 
+- [2026-11-16] docs(reglas): PENDIENTE §27-28 (devolución de saldo por despacho en Tesorería), §32 (cookies HttpOnly frente a tokens en sessionStorage) y §33 (unicidad del correlativo de despacho); regla de layout estándar de tablas en el Portal Soporte
+
 - [2026-11-11] docs(pendiente): ampliar §31 (conservación de respaldos de importación en S3) a proveedores, empleados y emisores
 
 - [2026-11-10] docs(soporte): regla de confirmación obligatoria con ConfirmService en Portal Soporte

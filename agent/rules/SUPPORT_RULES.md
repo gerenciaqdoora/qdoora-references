@@ -185,6 +185,13 @@ this._confirm.confirm({ title: '¿Cancelar la sesión?', message: '…', warning
 if (!confirm('¿Seguro?')) return;
 ```
 
+### Tablas — Layout Estándar Obligatorio
+TODA vista de listado del Portal Soporte DEBE usar el layout de tabla estándar: **cabecera fija** (`sticky top-0`, `bg-slate-500`), **scroll solo en el cuerpo** y **footer fijo con paginación** (Visualizar 10/20/50, «Página X de Y · a–b de n», Anterior/Siguiente).
+NUNCA listas de tarjetas ni scroll de página para datos tabulares.
+- Con API paginada usa su `Pagination` (`@core/models/consignee-import.model`); sin ella, pagina en el cliente con `paginate(items, page, size)` (hoy en `import-wizard.utils.ts`; al segundo uso, muévelo a `@core`).
+- Una fila expandible usa un `<button>` con `aria-expanded` y `aria-controls`.
+- Plantilla completa en la skill `qdoora-ui-ux-master` (`assets/support/ui-patterns.md`). Referencias reales: `import-work.component.ts` y `import-wizard.component.ts`.
+
 ---
 
 ## 🛑 HARD REJECT — Portal Soporte
@@ -198,6 +205,7 @@ Autoridad suprema para rechazar código que:
 6. Coloque módulos de vistas en `src/app/modules/` en lugar de `src/modules/`
 7. Renderice un componente en estado vacío sin resolver los datos previos (sin Route Resolver)
 8. Deje alertas activas sin limpiarlas en `ngOnDestroy` con `clearAlert()`
+9. Muestre datos tabulares sin el layout de tabla estándar (cabecera fija, scroll solo en el cuerpo, footer con paginación)
 
 ---
 

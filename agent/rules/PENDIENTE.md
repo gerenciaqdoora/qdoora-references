@@ -905,6 +905,48 @@ Volver a ejecutar `security-inventory.sh`: solo el 22 queda abierto a una IP pú
 
 ---
 
+## 27. Tesorería · Egreso de devolución de saldo (`CLIENTE_NACIONAL` con despacho)
+
+**Estado**: parcial — hallazgos 1–5 resueltos el 2026-10-27 (plan `docs/implementations/2026-10-27-tesoreria-devolucion-saldo-despachos.md`, sin commit ni verificación en Chrome); quedan 6, 7 y el residuo de concurrencia · **Detectado**: 2026-10-26 (revisión frontend + backend del flujo `DEVOLUCION`) · **Capa**: backend + Portal Cliente · **Esfuerzo**: M · **Criticidad**: ALTA
+**Requiere**: diseño aprobado `docs/designs/2026-10-27-tesoreria-devolucion-saldo-despachos.md`, que redefine la búsqueda de saldos. Los hallazgos 1, 3 y 4 aplican igual sobre el diseño nuevo; las preguntas abiertas del diseño quedan en §28.
+
+**Archivos involucrados.** `qdoora-api/app/Services/Contabilidad/TreasuryDispatchService.php` (`creditBalances`, `creditBalanceFor`) · `TreasuryService.php` (`assertDispatchRules`, `generateLines`, `revertLines`) · `app/Support/TreasuryFlowRules.php` · `fuse-starter/.../treasury/common-update-pago-cobro/` (`common-update-pago-cobro.component.ts`, `refund-balances/`, `treasury-flow.ts`).
+
+**Hallazgos.**
+
+1. **CRÍTICO — Sobregiro dentro de un mismo egreso.** Cada línea `DEVOLUCION` se valida sola contra `creditBalanceFor`, que solo cuenta comprobantes `CUADRADO`. Durante el ciclo de líneas el comprobante nuevo está `INICIADO` (el Haber de los medios de pago se crea al final), así que las devoluciones previas del mismo payload no descuentan. Ej.: saldo 100.000 → dos líneas de 60.000 del mismo despacho pasan y se devuelven 120.000. Corrección: agregar el total de líneas `DEVOLUCION` del payload por despacho + auxiliar y validarlo contra el saldo.
+2. **ALTO — Saldo inflado por facturas sin despacho.** `RcvCentralizationService` no escribe `numero_despacho`; las facturas de venta del despacho cargadas al Debe del cliente no rebajan el saldo acreedor. Ej.: provisión 100.000, facturado 80.000 → el sistema permite devolver 100.000 en vez de 20.000. Lo resuelve el rediseño (solo despachos facturados, saldo Debe − Haber por despacho).
+3. **MEDIO — Doble descuento del saldo en edición.** `loadCreditBalances()` resta las devoluciones ya presentes en la operación, pero al editar el servidor ya las descontó (sus asientos existen y el comprobante está cuadrado). La UI muestra menos saldo del real; el backend revierte primero y valida contra el saldo completo, así que UI y servidor no coinciden.
+4. **MEDIO — Bloqueo de concurrencia con número sin normalizar.** `pg_advisory_xact_lock(crc32("treasury-refund:{company}:{dispatchNumber}"))` usa el número tal como llega, mientras la consulta de saldo agrupa con `REPLACE(numero_despacho, '-', '')`. `0000000001-9` y `00000000019` toman bloqueos distintos sobre el mismo saldo. Además `0000000001` (sin dígito verificador) queda como otro grupo de saldo.
+5. **MEDIO — Saldo atado a la asignación vigente de la cuenta maestra.** La consulta resuelve `CLIENTE_NACIONAL` por la categoría actual de la cuenta, no por la cuenta elegida como contrapartida. Si la categoría se reasigna, los saldos de la cuenta anterior desaparecen. El rediseño filtra por la cuenta seleccionada.
+6. **BAJO — Discrepancia con el diseño `docs/designs/2026-09-28-tesoreria-ingresos-egresos-aduana.md`.** El diseño exige tipo de documento "en ambas operaciones" si la cuenta trabaja con documentos; el código excluye `DEVOLUCION` a propósito (`isDocumentRequired` y `TreasuryFlowRules::assertManualLine`). Decidir cuál manda y alinear el otro.
+7. **OBSERVACIÓN — Edición borra asientos.** Editar o eliminar una devolución borra sus `VoucherAccount` (`revertLines`). Es la decisión vigente para toda Tesorería (solo bloquea si un medio de pago está conciliado), pero choca con la inmutabilidad si el período ya se cerró o declaró.
+
+**Resolución 2026-10-27.** El backend recalcula el saldo de cada despacho facturado a la fecha hasta y fija el lado (hallazgos 1, 2 y 5). La edición recalcula después de revertir y la UI ya no descuenta (3). El número se normaliza igual en la consulta y en el bloqueo (4). La revisión de cumplimiento agregó dos defensas:
+- **Fecha hasta anterior:** se rechaza si el saldo a hoy difiere del saldo a la fecha hasta ("movimientos posteriores"). Sin esto, el mismo saldo se podía devolver dos veces.
+- **Bloqueo compartido:** `TreasuryDispatchService::lockDispatches` lo toman la devolución, toda aplicación manual de Tesorería con despacho y la centralización de la venta que factura el despacho.
+
+**Residuo de concurrencia (abierto, bajo).** Los comprobantes manuales del módulo Comprobantes que escriban `numero_despacho` en una cuenta cliente no toman `lockDispatches`. Si se habilita ese caso, deben tomarlo.
+
+**Criterio de aceptación.** No se puede devolver más que el saldo del despacho ni en un mismo egreso ni con egresos concurrentes (pruebas Pest para ambos casos); en edición la UI y el backend muestran y validan el mismo saldo; el número de despacho se normaliza igual en el bloqueo y en la consulta.
+
+---
+
+## 28. Tesorería · Preguntas abiertas del diseño de devolución de saldo por despacho
+
+**Estado**: pendiente (decisión de negocio) · **Detectado**: 2026-10-27 (diseño `docs/designs/2026-10-27-tesoreria-devolucion-saldo-despachos.md`, aprobado) · **Capa**: backend (RCV + Tesorería) · **Esfuerzo**: S–M según la decisión · **Criticidad**: MEDIA
+**Relacionado.** §27 (hallazgos del flujo actual de devolución).
+
+**Preguntas.**
+
+1. **Signo de las notas de crédito en el RCV.** Hoy `RcvCentralizationService` centraliza las NC con el mismo signo que la factura (`is_note_credit => false`). Una NC sobre una factura de despacho aumentaría el Debe del cliente en vez de rebajarlo e inflaría el saldo del despacho. **Bloquea** habilitar NC que referencien despachos: debe resolverse antes de esa fase.
+2. **Factura de exportación (110) en moneda extranjera.** Falta definir cómo se convierte a CLP el monto de cada despacho al dividir la línea `CLIENTE_NACIONAL` (tipo de cambio del documento, prorrateo del total en CLP u otro criterio) para que la suma por despacho cuadre con el total del cliente.
+3. **Documento en la línea de devolución.** El diseño `2026-09-28-tesoreria-ingresos-egresos-aduana.md` exige tipo de documento si la cuenta trabaja con documentos; el código lo excluye en `DEVOLUCION` (§27, hallazgo 6). El diseño nuevo mantiene la línea **sin documento** salvo decisión contraria.
+
+**Criterio de cierre.** Cada pregunta con decisión registrada (en este archivo o en `MEMORY.md`) y, si cambia el comportamiento, reflejada en el plan de implementación correspondiente.
+
+---
+
 ## 29. Aduana · Columnas del listado de clientes SIGAD que no entran en la importación de consignatarios
 
 **Estado**: pendiente (revisar destino en su momento) · **Detectado**: 2026-11-09 (análisis de `docs/sigad/1101006-Clientes.xls` durante el brainstorming de la importación masiva de consignatarios desde el Portal Soporte) · **Capa**: backend + Portal Cliente · **Esfuerzo**: por definir · **Criticidad**: BAJA
@@ -984,3 +1026,39 @@ Cada sesión de importación de consignatarios deja un respaldo permanente en `c
 **Criterio de cierre.** Plazo y finalidad registrados, mecanismo de expiración aplicado y probado, y el aviso de privacidad o registro de actividades de tratamiento actualizado. Caso 2: decisión de negocio registrada; si se crea la categoría, con `allowed_class_codes` declarados y su efecto en la regla transversal.
 
 ---
+
+## 32. Seguridad IAM · Evaluar cookies HttpOnly frente a tokens en sessionStorage
+
+**Estado**: pendiente (evaluación de arquitectura; migración no decidida) · **Detectado**: 2026-11-10 (revisión de la skill `qdoora-ui-ux-master`) · **Capa**: API + Portal Cliente + Portal Soporte/Admin · **Esfuerzo**: por definir · **Criticidad**: por evaluar
+**Requiere**: revisión con `qdoora-security-iam-expert` y `qdoora-despliegue`.
+
+**Problema.** Las reglas actuales de ambos portales exigen tokens en `sessionStorage`. Este almacenamiento limita la persistencia respecto de `localStorage`, pero sigue siendo accesible a JavaScript del mismo origen y no protege el token ante XSS. OWASP recomienda evitar credenciales en ambos mecanismos y evaluar cookies `HttpOnly`, `Secure` y `SameSite`, o un patrón Backend for Frontend (BFF).
+
+**Evaluar.**
+1. Inventariar el flujo actual de autenticación, renovación, expiración y cierre de sesión de ambos portales, incluida la separación de scopes y orígenes.
+2. Comparar cookies HttpOnly y BFF con la arquitectura vigente: dominios/subdominios, CORS con credenciales, protección CSRF, política SameSite compatible con los flujos reales y aislamiento entre portales.
+3. Diseñar la eventual transición, invalidación de sesiones y compatibilidad del cliente HTTP, sin trasladar automáticamente la autenticación a cookies sin resolver CSRF y autorización del servidor.
+4. Si se aprueba una alternativa, actualizar las reglas de seguridad y las skills publicadas desde su fuente en suite-agents.
+
+**Criterio de cierre.** Decisión de arquitectura documentada con amenazas, alternativa elegida y motivos. Si se aprueba migrar, contar con un plan que cubra los tres servicios, renovación/revocación, CSRF, CORS, aislamiento de portales y validación de los flujos de sesión. Registrar este pendiente no autoriza todavía el cambio de autenticación.
+
+**Referencia.** [OWASP Session Management Cheat Sheet — HTML5 Web Storage API](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#html5-web-storage-api).
+
+---
+
+## 33. Aduana · Unicidad del correlativo de despacho (7 dígitos) por empresa
+
+**Estado**: pendiente (decisión de diseño; sin cambio aplicado) · **Detectado**: 2026-11-13 (diseño del submódulo Pago Directo y ajuste de `TreasuryDispatchService`) · **Capa**: API (Aduana + Tesorería + Contabilidad) · **Esfuerzo**: M · **Criticidad**: MEDIA
+**Requiere**: validación de negocio (agencias con más de un código de agente) y de `qdoora-erp-customs-expert`.
+
+**Problema.** `AduanaDispatchNumberService::generate` arma `dispatch_number` como prefijo de agencia de 3 dígitos (derivado del código de agente) más una secuencia de 7, y la secuencia se calcula **por prefijo**. Dos códigos de agente distintos en la misma empresa pueden entonces generar el mismo correlativo (`3360000001` y `4120000001` comparten `0000001`). El correlativo de 7 dígitos es lo que queda en la contabilidad (`numero_despacho` de los Pagos Directos), y se asumió único por despacho y por empresa; el generador **no** lo garantiza.
+
+**Mitigación vigente.** `TreasuryDispatchService::findDispatchByNumber` no adivina: si el correlativo calza con más de un despacho vivo de la empresa lanza un 422 pidiendo el número completo con dígito verificador. Eso evita imputar al despacho equivocado, pero no impide que la colisión exista ni que `dispatchBalances`, `lockDispatches` y `hasClientEntries` (que agrupan por correlativo) traten dos despachos distintos como uno solo.
+
+**Evaluar.**
+1. Cuántas empresas operan hoy con más de un código de agente y si ya hay correlativos repetidos (consulta de solo lectura sobre `aduana_dispatches`: `company_id` + `RIGHT(dispatch_number, 7)` con más de una fila).
+2. Opciones para garantizarlo: (a) secuencia **por empresa** en vez de por prefijo (la unicidad nace en el generador); (b) índice único parcial sobre `(company_id, RIGHT(dispatch_number, 7))` para despachos vivos; (c) mantener la secuencia por prefijo y exigir siempre el número completo en las contabilizaciones.
+3. Qué hacer con las colisiones ya existentes: los asientos históricos son inmutables, así que la corrección va por despacho nuevo o por reversa, nunca por edición.
+4. Efecto sobre la importación de despachos desde SIGAD, que trae su propio número.
+
+**Criterio de cierre.** Decisión registrada sobre el mecanismo, consulta de colisiones ejecutada en QA y producción, restricción o cambio de generador aplicado con prueba (dos agentes de una misma empresa no pueden repetir correlativo) y regla agregada en `BACKEND_RULES.md`.
