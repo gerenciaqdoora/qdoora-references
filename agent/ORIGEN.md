@@ -13,6 +13,6 @@ a publicar. Las reglas (`agent/rules/`) y los workflows sí se editan aquí.
 
 | Campo | Valor |
 |---|---|
-| Commit de origen | `2bb05fd` |
-| Fecha de publicación | 2026-10-20 |
-| Habilidades | 46 (33 de Qdoora, 13 universales) |
+| Commit de origen | `692b9fd` |
+| Fecha de publicación | 2026-11-26 |
+| Habilidades | 47 (34 de Qdoora, 13 universales) |

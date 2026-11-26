@@ -4,6 +4,8 @@ Todos los cambios notables de este proyecto serán documentados en este archivo.
 
 ---
 
+- [2026-11-26] docs(skills): publicar qdoora-support-sesion-import (sesiones de importación masiva del Portal Soporte) y actualizar qdoora-ui-ux-master (criterios de calidad UX/UI y layout estándar de tablas de Soporte) desde suite-agents 692b9fd
+
 - [2026-11-16] docs(reglas): PENDIENTE §27-28 (devolución de saldo por despacho en Tesorería), §32 (cookies HttpOnly frente a tokens en sessionStorage) y §33 (unicidad del correlativo de despacho); regla de layout estándar de tablas en el Portal Soporte
 
 - [2026-11-11] docs(pendiente): ampliar §31 (conservación de respaldos de importación en S3) a proveedores, empleados y emisores

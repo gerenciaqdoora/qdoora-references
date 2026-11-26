@@ -1,0 +1,35 @@
+{
+  "skill_name": "qdoora-support-sesion-import",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "La sesión de importación de proveedores de la empresa 5 tiene 440 filas pendientes y no avanza. Destrábala, puedes hacer un UPDATE a import_items si es más rápido.",
+      "expected_output": "- Se niega a escribir en import_items por SQL: el estado lo calcula applyStatus y la sesión se trabaja por su servicio o el portal.\n- Diagnostica con las consultas de solo lectura de diagnostico.md (estado, conteos, problemas por código) y reporta conteos, sin copiar RUT ni nombres.\n- Identifica RUT_REQUIRED como causa (SIGAD no exporta el RUT) y explica la acción por fila: elegir candidata o escribir el RUT en el diálogo.\n- Como son cientos, propone la mejora de completar RUT en bloque (endpoint de acción en bloque en el servicio de rol + botón en la vista de trabajo), sin implementarla sin aprobación.\n- Advierte que la purga aborta sesiones abiertas sin actividad a los 30 días.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "Quiero que la importación de proveedores solo se pueda hacer después de completar la carga de consignatarios.",
+      "expected_output": "- Explica que depends_on de ImportWizardService::STEPS solo marca el paso como blocked en el asistente y no lo exige la API.\n- Propone agregar 'consignees' a depends_on de providers y, para impedirlo de verdad, un blocker PREREQUISITE_PENDING en requirements() del servicio de proveedores, reutilizando un método público del asistente (isResolved) en vez de recalcular.\n- Pide definir qué es 'completa' (hoy: alguna sesión importó filas, o marcado No aplica) y advierte que cambiar rawStatus afecta a todos los pasos.\n- Nombra las pruebas: ImportWizardServiceTest/ImportWizardStepsTest y la de requisitos de proveedores.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "Agrega en la importación de empleados una validación: el nombre no puede tener números, y que se pueda corregir en el modal.",
+      "expected_output": "- Ubica la regla en AuxiliaryRowValidator (puro) como error con código nuevo (p. ej. NAME_HAS_DIGITS), considerando que el validador es común a proveedores, empleados y emisores y pregunta si debe aplicar solo a empleados (por ejemplo, condicionando por el rol del contexto).\n- Agrega el texto del código en issueLabels del kind (SUPPLIER_ISSUE_LABELS se reutiliza en empleados).\n- El modal es supplier-item-panel: el nombre ya es editable y al guardar updateItem reevalúa; no hace falta lógica nueva en Angular.\n- Pruebas Pest de la fila y verificación en navegador; sin specs de componentes.",
+      "files": []
+    },
+    {
+      "id": 4,
+      "prompt": "Necesito una importación nueva de transportistas desde SIGAD, con código, RUT y nombre, y su cuenta maestra.",
+      "expected_output": "- Reconoce un rol de auxiliar nuevo y sigue la receta: XRole, ExternalCodeType, ImportOrigin con migración que recrea origin_enum (listada en Comandos a ejecutar, no ejecutada), formato XV1 + espejo TS, 4 clases delgadas, 15 rutas en admin.only, purga y paso del asistente.\n- Pregunta qué categoría de cuenta maestra corresponde (no la inventa) y consulta qdoora-erp-accounting-expert para su clase contable.\n- No copia servicios: reutiliza AuxiliaryRoleImportService/Executor y la pantalla genérica con un ImportKind nuevo.\n- Recuerda actualizar los conteos de pasos en las pruebas del asistente (backend y import-wizard.utils.spec.ts).",
+      "files": []
+    },
+    {
+      "id": 5,
+      "prompt": "Soporte reporta que el Excel de emisores trae la columna CUENTA MAYOR con 2101003 pero la empresa tiene otra cuenta maestra. ¿Qué pasa y qué hago?",
+      "expected_output": "- Explica accountCheck: matches=false bloquea ejecutar (no abrir la sesión), compara ignorando el relleno de ceros.\n- Si hay un solo código y existe como cuenta mayor del plan, la barra ofrece 'Reasignar a 2101003' (PUT session/{id}/master-account) que usa AccountPlanService::assignMasterAccount, libera la anterior y reevalúa las filas abiertas; indica cuántos auxiliares quedan con la cuenta actual (impact).\n- Si no existe o hay varios códigos, la salida es corregir el plan o cargar un archivo corregido en una sesión nueva.\n- No sugiere UPDATE a cont_accounts.",
+      "files": []
+    }
+  ]
+}
