@@ -320,6 +320,27 @@ export const TREASURY_FLOW_COLORS: Record<TreasuryMode, string> = {
 // ❌ Agregar 'PROVISIÓN DE FONDOS' a la paleta fija de table.component.html
 ```
 
+### Badges de acción en `generic-table` (`badgeConfig`, dic-2026)
+La columna `type: 'badges'` (Novedades de Liquidaciones, Ficha de Auxiliares) abre diálogos desde la fila: emite `badgeClick({row, badge})` y la lista decide qué abrir según la clave. Sin configuración conserva la paleta de Novedades (AU/HE/HB, orden alfabético por clave, con contador). Para otro dominio declara `badgeConfig` en la columna (clave → `label`, `classes`, `tooltip`, `showCount`, `disabledReason`); NUNCA agregues claves de dominio al HTML ni a `getBadgeTooltip()` de `table.component`.
+- Con `badgeConfig` se pintan **todas** las claves declaradas aunque la fila no traiga datos; `showCount: false` oculta el contador.
+- `disabledReason(row)` devuelve el motivo (queda como tooltip) o `null`. Úsalo solo para condiciones que se conocen en el cliente (módulo contratado, plan de cuentas); una condición que depende del detalle del registro se valida al abrir y se avisa con `NotificationService`.
+- Las clases van completas como string literal en un `.ts` (Tailwind no ve clases armadas dinámicamente).
+```typescript
+// ✅ Ficha del auxiliar: abreviaturas + tooltip completo (la clave DAT es interna; el usuario ve BAS)
+{ key: 'ficha', label: 'Ficha', type: 'badges', badgeConfig: {
+    DAT: { label: 'BAS', showCount: false, classes: 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200', tooltip: 'Datos básicos' },
+    RCV: { label: 'RCV', showCount: false, classes: '...', disabledReason: () => this.rcvDisabledReason },
+} }
+```
+
+### Ficha de auxiliar por secciones (dic-2026)
+El listado `/general/catalogue/entity` no tiene botón editar: la ficha se edita por secciones desde la columna **Ficha**, cada una en su diálogo (`app/dialog/auxiliary-*-dialog`) con su propio guardado: **BAS** (clave `DAT`; documento, RUT, tipo de persona, nombres y correo), **LOC** (giro, contacto, teléfono, país, región, ciudad, dirección), **ROL** (roles y cuentas maestras) y **RCV** (`RcvNetAccountConfigDialogComponent`). Crear usa solo BAS.
+- **Cabecera de contexto:** LOC, ROL y RCV muestran `app-dialog-auxiliary-info` (nombre, documento con `RutFormatPipe`, tipo de persona, roles activos). Reutilízala para cualquier diálogo que edite una parte de un registro.
+- **Guardar y continuar:** cada diálogo cierra con `{ record, next }` y la lista abre el siguiente (BAS → LOC → ROL → RCV). El último paso aplicable no ofrece "continuar" (ROL solo ofrece RCV si el auxiliar es Cliente o Proveedor y hay Contabilidad con plan de cuentas).
+- **Cada sección envía `id` y `name`** (los exige el FormRequest compartido) y el servidor aplica solo los campos de su sección: no reenvíes campos de otras secciones.
+- `FormularioEntidadDialogComponent` sigue siendo el formulario único de emisión, honorarios y su importación: no lo modifiques al tocar la ficha por secciones.
+- El rol Empleado exige correo, segundo nombre y apellido materno (todos en BAS): ROL lo valida al activarlo y avisa dónde completarlo.
+
 ---
 
 ## 🛑 HARD REJECT — Frontend Cliente

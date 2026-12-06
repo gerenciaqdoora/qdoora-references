@@ -601,6 +601,20 @@ Diseño: `docs/designs/2026-10-08-sincronizacion-consignatario-auxiliar.md` · p
 
 ---
 
+## 👥 AUXILIARES — Ficha por secciones (dic-2026)
+
+Diseño: `docs/designs/2026-12-05-auxiliar-ficha-dividida.md` · plan: `docs/implementations/2026-12-05-auxiliar-ficha-dividida.md`.
+
+- **Una sección por endpoint:** `PUT /{company_id}/entity/{id}/basic` (documento, RUT, tipo de persona, nombres y correo), `/location` (giro, contacto, teléfono, país, región, ciudad, dirección) y `/roles` (cuentas asociadas, Empleado y Consignatario). Los tres usan `ActualizarEntidadRequest` (por eso `id` y `name` son obligatorios en cada petición) y el servicio aplica **solo los campos de su sección**: `ThirdCompanyService::actualizaDatosBasicos`, `actualizaLocalizacion` y `actualizaRoles`. El `PUT /{id}` completo sigue vivo para emisión, honorarios y su importación.
+- **El `{id}` de la ruta manda sobre el del cuerpo**, siempre filtrado por `company_id` (`obtenerEntidadEditable`: `find()` + excepción en español 404; auxiliar estándar → 403). Un `id` manipulado en el cuerpo no edita otro registro.
+- **Sin datos personales en logs:** los controladores de sección registran solo `Id` y `company`, nunca `$request->all()` (correo, teléfono, dirección).
+- **`cuentas` ausente ≠ vacío:** `/roles` sin la clave `cuentas` no toca las cuentas del auxiliar; con ella reemplaza el conjunto (`sincronizarCuentasAsociadas`, compartido con `actualizaEntidad`).
+- **Perfil de empleado:** `EmployeeService::syncProfileFromAuxiliary` hace `updateOrCreate` y pisa con `null` lo que no recibe (correo corporativo, nacionalidad). Desde una sección parcial entrégale siempre los valores vigentes del auxiliar y del perfil (`propagarDatosAModulos`, y `$datosRoles` en `actualizaRoles`); nunca el payload parcial.
+- **El detalle informa los roles:** `ThirdCompanyDetailResource` devuelve `es_cliente`, `es_proveedor`, `es_emisor` e `is_disbursement` derivados de la categoría efectiva de las cuentas (la de la subcuenta si existe; si no, la de la cuenta), la misma regla del filtro por rol de la lista. El cliente no debe recalcularlos cruzando catálogos.
+- **RCV no tiene endpoint de auxiliar:** se configura con `rcv-net-account` (`AccountingImputationController`, dueño único de las imputaciones).
+
+---
+
 ## 📧 IDENTIDAD DE USUARIO — Email como identidad canónica (ago-2026)
 
 `users.email` es simultáneamente el identificador de login (`JWTAuth::attempt(['email' => ...])`), la
