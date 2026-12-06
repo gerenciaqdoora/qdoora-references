@@ -333,6 +333,22 @@ La columna `type: 'badges'` (Novedades de Liquidaciones, Ficha de Auxiliares) ab
 } }
 ```
 
+### Anchos, celda de dos líneas y acciones angostas en `generic-table` (`width`, `multiline_badge`, `compactActions`, dic-2026)
+Para ajustar la distribución de una tabla **declara la columna**, no la CSS de la lista.
+- **`width`** (en `GenericTableColumn`, p. ej. `'minmax(120px, 150px)'`): fija el ancho de esa columna. Si **alguna** columna lo declara, la tabla arma un `grid-template-columns` explícito (`gridTemplate`, calculado en `ngOnChanges`) y las columnas sin `width` reparten el resto con `1fr`. Sin ninguna `width` la tabla conserva su plantilla de siempre: no cambia nada en las demás listas.
+- **`type: 'multiline_badge'`** (`badgeKey`, `badgeSubkey`): una celda con una insignia **encima** del valor de `key` (p. ej. el tipo de documento sobre el número). La insignia sale del objeto `row[badgeKey][badgeSubkey]` y su color lo da `getBadgeStatusClasses` (paleta fija: `RUT` verde, `PASAPORTE` índigo, cualquier otro valor gris); un valor nuevo con color propio se agrega a esa función, no al HTML. Úsala para fusionar dos columnas relacionadas en una.
+- **`sortKey`**: orden server-side cuando `key` no es la columna real de ordenamiento (la celda fusionada ordena por `rut`, no por `selectable_option`).
+- **`[compactActions]="true"`** (input del componente): la columna de acciones pasa a una pista fija de 56 px pegada a la derecha (`grid-column: -2 / -1`); úsalo con `[useEdit]="false"` cuando solo queda el botón eliminar.
+- **Gotcha:** `generic-table` trae su propia regla `.lista-grid` que pisa la de la lista (misma especificidad, se carga después). Un `.lista-grid { grid-template-columns: ... }` en el `styles` del `list.component` **no hace efecto**; borra ese bloque en vez de intentar ajustarlo.
+```typescript
+// ✅ Documento (tipo arriba, número abajo) con ancho máximo + acciones angostas
+{ key: 'selectable_option', label: 'Documento', type: 'multiline_badge',
+  badgeKey: 'identification_document', badgeSubkey: 'name', sortKey: 'rut', width: 'minmax(120px, 150px)' }
+// <generic-table [useEdit]="false" [compactActions]="true" ...>
+
+// ❌ Ajustar columnas con .lista-grid en el styles de la lista (la regla de generic-table gana)
+```
+
 ### Ficha de auxiliar por secciones (dic-2026)
 El listado `/general/catalogue/entity` no tiene botón editar: la ficha se edita por secciones desde la columna **Ficha**, cada una en su diálogo (`app/dialog/auxiliary-*-dialog`) con su propio guardado: **BAS** (clave `DAT`; documento, RUT, tipo de persona, nombres y correo), **LOC** (giro, contacto, teléfono, país, región, ciudad, dirección), **ROL** (roles y cuentas maestras) y **RCV** (`RcvNetAccountConfigDialogComponent`). Crear usa solo BAS.
 - **Cabecera de contexto:** LOC, ROL y RCV muestran `app-dialog-auxiliary-info` (nombre, documento con `RutFormatPipe`, tipo de persona, roles activos). Reutilízala para cualquier diálogo que edite una parte de un registro.
@@ -340,6 +356,14 @@ El listado `/general/catalogue/entity` no tiene botón editar: la ficha se edita
 - **Cada sección envía `id` y `name`** (los exige el FormRequest compartido) y el servidor aplica solo los campos de su sección: no reenvíes campos de otras secciones.
 - `FormularioEntidadDialogComponent` sigue siendo el formulario único de emisión, honorarios y su importación: no lo modifiques al tocar la ficha por secciones.
 - El rol Empleado exige correo, segundo nombre y apellido materno (todos en BAS): ROL lo valida al activarlo y avisa dónde completarlo.
+
+### Asociaciones de cuentas del auxiliar — ficha CUE (dic-2026)
+Badge **CUE** de la columna Ficha: abre `AuxiliaryAccountsDialogComponent` (`app/dialog/auxiliary-accounts-dialog`), el único lugar para ver y gestionar **todas** las cuentas mayores asociadas a un auxiliar. Diseño: `docs/designs/2026-12-05-auxiliar-asociaciones-cuentas.md` (con Anexo A de escalado).
+- **Acción inmediata por fila:** agregar (`POST`) y quitar (`DELETE`) guardan al instante; no hay botón Guardar ni se encadena con "Guardar y continuar". Éxito = un solo toast; error = alerta persistente dentro del diálogo (`app-shared-alert`), sin toast duplicado.
+- **Quitar SIEMPRE pide confirmación** (`FuseConfirmationService`) y avisa que los asientos existentes no se modifican. Solo las cuentas de los 4 roles (Cliente, Proveedor, Emisor, Desembolso) van sin botón de quitar, con la insignia «Rol · …»; se gestionan en ROL. Otras cuentas maestras se pueden quitar y llevan una etiqueta neutra con su categoría. El bloqueo real lo impone el servidor (422): ocultar el botón es solo cortesía.
+- **El selector solo ofrece cuentas compatibles** con el tipo de auxiliar (con RUT/Pasaporte → `trabaja_con_auxiliar_con_rut`; de concepto → `trabaja_con_auxiliar_sin_rut`); las filtra el backend (`GET .../accounts/available`), el cliente no recalcula compatibilidad. Un auxiliar con identificación incompleta recibe lista vacía + mensaje: la zona de agregar queda deshabilitada.
+- **`qdoora-smart-select` guarda en el control el objeto completo de la opción**, no su clave. Una cuenta y una subcuenta pueden compartir `id`: arma una `key` única (`${type}-${account_id}`) y úsala como `primaryKey`.
+- **Escalado 0 → 100+ cuentas (patrón reutilizable para listas de asociaciones en un diálogo):** sin cuentas, estado vacío con la zona de agregar abierta; con cuentas, la zona de agregar va colapsada tras un botón («＋ Asociar cuenta», `aria-expanded`, foco al selector al abrir) y se cierra al agregar con éxito; **buscador con más de 5** (`searchThreshold`, normaliza tildes y mayúsculas, vuelve a la página 1 al escribir, y se limpia si deja de mostrarse); **paginación en pantalla con más de 10** (`pageThreshold`/`pageSize`, `mat-paginator` con `MatPaginatorIntl` en español, altura mínima fija para que el diálogo no salte). El backend devuelve todo: 100 filas livianas no justifican paginar en servidor.
 
 ---
 

@@ -613,6 +613,15 @@ Diseño: `docs/designs/2026-12-05-auxiliar-ficha-dividida.md` · plan: `docs/imp
 - **El detalle informa los roles:** `ThirdCompanyDetailResource` devuelve `es_cliente`, `es_proveedor`, `es_emisor` e `is_disbursement` derivados de la categoría efectiva de las cuentas (la de la subcuenta si existe; si no, la de la cuenta), la misma regla del filtro por rol de la lista. El cliente no debe recalcularlos cruzando catálogos.
 - **RCV no tiene endpoint de auxiliar:** se configura con `rcv-net-account` (`AccountingImputationController`, dueño único de las imputaciones).
 
+### Asociaciones de cuentas del auxiliar (`cont_auxiliary_accounts`, ficha CUE, dic-2026)
+Diseño: `docs/designs/2026-12-05-auxiliar-asociaciones-cuentas.md`.
+- **Los roles no tienen tabla propia:** Cliente, Proveedor, Emisor y Desembolso son filas de `cont_auxiliary_accounts` cuya cuenta mayor efectiva (subcuenta si existe; si no, la cuenta) tiene como categoría `CLIENTE_NACIONAL`, `PROVEEDOR_NACIONAL`, `HONORARIO_POR_PAGAR` o `DESEMBOLSO`. Empleado y Consignatario sí tienen tablas propias (consignatario fuerza la asociación a `CLIENTE_NACIONAL`). La asociación también es lo que hace que una cuenta con auxiliar con RUT ofrezca solo los auxiliares asociados a ella en un comprobante.
+- **Dueño único:** `ThirdCompanyService` (`cuentasAsociadas`, `cuentasDisponibles`, `agregarCuenta`, `quitarCuenta`). Ningún otro servicio escribe `AuxiliaryAccount`.
+- **Endpoints** (`entity/{id}/accounts`, `GestionarCuentasAuxiliarRequest`): `GET` lista, `GET /available`, `POST {account_id, type}` y `DELETE /{association_id}`. `type` (`cuenta`|`subcuenta`) viaja siempre: un `account_id` suelto es ambiguo. La fila guarda `account_id` = la Cuenta (padre, si es subcuenta) y `sub_account_id` = la subcuenta o `null`.
+- **`company_id` forzoso en cada fila** (se toma del auxiliar, nunca del request) y toda consulta filtra por él. Las filas anteriores a dic-2026 estaban en `NULL`: la migración `2026_12_05_120000_backfill_company_id_cont_auxiliary_accounts` las rellena; sin ella no aparecen en el listado.
+- **Agregar valida en el servidor:** la cuenta pertenece al plan de la empresa, es cuenta mayor (una Cuenta con subcuentas se rechaza), es compatible con el tipo de auxiliar (con RUT / de concepto; incompleto ⇒ 422), no está duplicada, y si es cuenta maestra reaplica las reglas de ROL (`validateRestrictionsCategoryAccounts` con las existentes + la nueva y `heredarCuentasRcvPorDefecto`).
+- **Quitar solo se bloquea para los 4 roles** (`CATEGORIAS_DE_ROL`): 422 «modifique los roles en ROL». Cualquier otra cuenta se puede quitar **aunque el auxiliar tenga movimientos**: la asociación es configuración, no historia. **NUNCA** quitar una asociación elimina o modifica asientos, comprobantes ni imputaciones.
+
 ---
 
 ## 📧 IDENTIDAD DE USUARIO — Email como identidad canónica (ago-2026)
