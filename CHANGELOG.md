@@ -4,6 +4,8 @@ Todos los cambios notables de este proyecto serán documentados en este archivo.
 
 ---
 
+- [2026-12-05] docs(reglas): vista inversa de asociaciones auxiliar-cuenta desde el plan de cuentas (botón AUX) en reglas de backend y cliente
+
 - [2026-12-05] docs(reglas): ficha CUE y asociaciones de cuentas del auxiliar (cont_auxiliary_accounts, bloqueo solo para los 4 roles, company_id forzoso), patrón de lista con buscador desde 5 y paginación desde 10 en diálogos, y anchos por columna, celda multiline_badge y acciones angostas en generic-table
 
 - [2026-12-05] docs(reglas): registrar los badges de acción de generic-table (badgeConfig), la ficha de auxiliar por secciones en el Portal Cliente y las actualizaciones parciales del auxiliar en el backend
