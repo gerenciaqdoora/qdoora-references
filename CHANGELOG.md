@@ -4,6 +4,8 @@ Todos los cambios notables de este proyecto serán documentados en este archivo.
 
 ---
 
+- [2026-12-07] docs(reglas): importaciones por rol con tipo de auxiliar como parámetro (base CodeNameRoleImportService, create_with_rut, origen nuevo en cuatro puntos), worker de cola con código en memoria, cifras de importaciones del Portal Soporte sin valores fijos y pasos vigentes del asistente de Aduana
+
 - [2026-12-07] docs(reglas): patrón de acción masiva sobre filas de importación en SUPPORT_RULES
 
 - [2026-12-06] docs(reglas): roles del auxiliar como dato, Desembolso de concepto y pendiente del correo de bienvenida

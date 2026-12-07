@@ -195,8 +195,8 @@ NUNCA listas de tarjetas ni scroll de página para datos tabulares.
 ### Importaciones — Acción Masiva sobre Filas
 TODA acción masiva sobre las filas de una sesión de importación (reintentar fallidas, verificar en bloque, etc.) DEBE seguir las tres piezas, sin copiar lógica por importación:
 1. **Método en el motor común** `ImportSessionService` (backend), por lotes (`chunkById`), con `company_id` explícito vía `findSession`, `assertEditable`, `buildContext()` UNA sola vez y `afterItemsChanged` UNA vez al final. Reutiliza `evaluate`/`applyStatus`; el estado de la fila NUNCA se escribe a mano.
-2. **Una ruta por controlador** (`ConsigneeImportController`, `AuxiliaryRoleImportController`, `AccountAuxiliaryImportController`; son 5 grupos de rutas), delgada, con el FormRequest de acceso de Soporte existente.
-3. **Un botón en la pantalla común** (`consignee-import.component.ts`, que sirve a las 4 importaciones vía `ImportKind`), con `ConfirmService` y notificación del resultado. Tras la acción se llama `refreshSession()`: `import-work` recarga la lista solo.
+2. **Una ruta por controlador** (`ConsigneeImportController`, `AuxiliaryRoleImportController` y sus subclases por rol, `AccountAuxiliaryImportController`; un grupo de rutas por importación), delgada, con el FormRequest de acceso de Soporte existente.
+3. **Un botón en la pantalla común** (`consignee-import.component.ts`, que sirve a todas las importaciones vía `ImportKind`), con `ConfirmService` y notificación del resultado. Tras la acción se llama `refreshSession()`: `import-work` recarga la lista solo.
 Una acción masiva NUNCA ejecuta la importación: deja las filas listas y el usuario pulsa Ejecutar. El log lleva solo conteos (datos personales).
 Referencia real: `retryFailed` (`ImportSessionService`) y `retryFailed()` en `consignee-import.component.ts`.
 

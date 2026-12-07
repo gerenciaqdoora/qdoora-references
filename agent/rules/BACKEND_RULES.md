@@ -637,6 +637,14 @@ Diseño: `docs/designs/2026-12-06-roles-auxiliar-como-dato.md` · plan: `docs/im
 - **`accounting:audit-master-auxiliary-kind --fix` corrige los flags de las cuentas y QUITA las asociaciones de auxiliares de tipo incorrecto** (borrado físico, vía `ThirdCompanyService::quitarAsociacionesDeCategorias`; no se restauran con la reversa de una migración). `--category=<CODIGO>` acota la corrida a una maestra. NUNCA correr `--fix` en QA sin respaldo ni reporte previo (sin `--fix` solo reporta): revisa con Tesorería los desembolsos pendientes de los auxiliares afectados. La salida no incluye RUT ni nombres.
 - **Pendiente obligatorio:** reasignar una cuenta maestra a otra cuenta mayor aún borra el rol en silencio (`deleteReferenceFromAccountMaster`); debe copiar las asociaciones y mover las imputaciones.
 
+### Importaciones por rol con archivo de código y nombre: el tipo de auxiliar es un parámetro (dic-2026)
+Diseño: `docs/designs/2026-12-07-importacion-desembolsos-por-pagar.md`.
+- **TODO rol de SIGAD con archivo de código y nombre (Desembolsos, Desembolsos por pagar) extiende `CodeNameRoleImportService` y `CodeNameRoleImportExecutor`** (`app/Services/Aduana/RoleImport/`). La subclase solo declara `kind()` (CONCEPT o RUT), `roleClass()`, `rowNormalizerClass()` y `dispatchJob()`. NUNCA copies el servicio ni el executor de otro rol.
+- **El `kind()` del rol se contrasta SIEMPRE con `required_auxiliary_kind` de la categoría** en `requirements()` (bloquea con `KIND_NOT_SUPPORTED`). NUNCA lo asumas.
+- **Rol con RUT y archivo sin columna Rut:** el contexto lleva `file_has_rut = false`, `match_by_name = true` y `create_with_rut = true`. Sin `create_with_rut`, `AccountAuxiliaryRowValidator` nunca crea fichas (devuelve `AUXILIARY_NOT_FOUND`). Las filas sin RUT cruzan por nombre exacto y las que traen RUT (digitado o en el archivo) buscan o crean por documento tras confirmación.
+- **Origen nuevo de importación ⇒ cuatro cambios juntos:** migración que recrea `origin_enum` con la lista COMPLETA vigente (parte de la última migración, no de la `BASE` original), `SUPPORT_ORIGINS` de `PurgeClosedImportItemsCommand`, `ImportWizardService::STEPS` (orden, `depends_on`) y `AccountScenario::OWN_IMPORT_STEPS` si el rol tiene paso propio.
+- **Un FormRequest compartido (`UpdateRoleImportItemRequest`) solo se amplía con campos opcionales**, y se corre la regresión de TODOS los roles (`--filter='Disbursement|AccountAuxiliary|IssuerImport|SupplierImport|EmployeeImport|ConsigneeImport|ImportWizard'`).
+
 ---
 
 ## 📧 IDENTIDAD DE USUARIO — Email como identidad canónica (ago-2026)
@@ -787,6 +795,10 @@ services:
       - "../../qdoora-api:/var/www/html"
       - "./.env:/var/www/html/.env"    # OBLIGATORIO — evita Exit Code 130
 ```
+
+### Worker de cola: conserva el código en memoria
+- **Tras cambiar código que usa un job (un enum, una clase nueva, un servicio), el `queue-worker` de larga vida sigue con el código viejo** hasta reiniciarlo. Síntoma: el job falla con `Undefined constant` o `Class not found` y la pantalla de importación dice «terminada» con 0 procesadas. En local: `docker restart queue-worker`.
+- **El despliegue a QA debe recrear o reiniciar el worker** junto con la API (misma imagen). Verifícalo en `deploy-qa.sh` antes de dar una funcionalidad con jobs por desplegada.
 
 ### AWS (Producción)
 - Arquitectura objetivo: **ECS Fargate** (stateless — ya preparado por diseño).
