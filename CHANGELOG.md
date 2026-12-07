@@ -4,6 +4,8 @@ Todos los cambios notables de este proyecto serán documentados en este archivo.
 
 ---
 
+- [2026-12-07] docs(reglas): patrón de acción masiva sobre filas de importación en SUPPORT_RULES
+
 - [2026-12-06] docs(reglas): roles del auxiliar como dato, Desembolso de concepto y pendiente del correo de bienvenida
 
 - [2026-12-05] docs(reglas): vista inversa de asociaciones auxiliar-cuenta desde el plan de cuentas (botón AUX) en reglas de backend y cliente
