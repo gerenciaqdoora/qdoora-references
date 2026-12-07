@@ -1062,3 +1062,20 @@ Cada sesión de importación de consignatarios deja un respaldo permanente en `c
 4. Efecto sobre la importación de despachos desde SIGAD, que trae su propio número.
 
 **Criterio de cierre.** Decisión registrada sobre el mecanismo, consulta de colisiones ejecutada en QA y producción, restricción o cambio de generador aplicado con prueba (dos agentes de una misma empresa no pueden repetir correlativo) y regla agregada en `BACKEND_RULES.md`.
+
+---
+
+## 34. Correo de bienvenida: el botón apunta a producción en todos los ambientes
+
+**Estado**: pendiente (corregido en el repo; falta publicar la plantilla en MailerSend) · **Detectado**: 2026-12-06 (alta de un suscriptor desde el Portal Soporte en desarrollo) · **Capa**: API (correo transaccional) + MailerSend · **Esfuerzo**: S · **Criticidad**: BAJA
+
+**Problema.** El correo de bienvenida de un suscriptor nuevo llevaba al usuario a `https://app.qdoora.com` también en desarrollo, donde debía llevarlo a `http://localhost:4201`. `BienvenidaSuscriptor` ya le pasa a la plantilla `app_url` desde `APP_URL_MAIL`, y esa variable está bien definida en los contenedores de la API, el worker y el scheduler. La causa es la plantilla: `resources/views/emails/mailsersend/welcome/welcome.html` tenía el `href` del botón fijo en `https://app.qdoora.com` en vez de `{{ app_url }}`. Las plantillas `nuevo-usuario` y `clonacion` no tienen el problema.
+
+**Ya resuelto (2026-12-06).** En el repo, `welcome.html` usa `href="{{ app_url }}"`.
+
+**Falta.**
+1. Pegar el `welcome.html` corregido en la plantilla de MailerSend `3z0vkloo95xl7qrx`. El HTML se sirve desde MailerSend, no desde el repo: mientras no se publique, el enlace seguirá yendo a producción.
+2. Confirmar que `APP_URL_MAIL` vale `https://app.qdoora.com` en producción y la URL del portal de QA en QA (hoy el código cae a producción si la variable falta).
+3. Revisar `CorreoDeCuentaModificado`, que sigue con `template_id: 'TEMPLATE_ID_PENDIENTE'`, para que al crear su plantilla use la variable `URL` y no un enlace fijo.
+
+**Criterio de cierre.** Un suscriptor creado en desarrollo recibe el correo con el botón hacia `http://localhost:4201`, y el mismo alta en QA lo lleva a la URL de QA. Ninguna plantilla de `resources/views/emails/mailsersend/` contiene un `href` con dominio fijo de la aplicación.
