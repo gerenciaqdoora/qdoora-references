@@ -50,10 +50,13 @@ El asistente ya modela dependencias, pero **solo para mostrar**:
 4. Clases delgadas: `XImportService`, `XImportExecutor`, `ImportXJob`, `XImportController` (copiar las de emisores).
 5. 15 rutas en `routes/api.php` dentro del grupo `admin.only` (copiar el bloque de `issuer-import`) y, si aplica,
    las de `extra-account`.
-6. Sumar el origen al mapa `SERVICES` de `PurgeClosedImportItemsCommand` (cada origen se cierra con su servicio
-   dueño) y el paso a `ImportWizardService::STEPS`. El controlador usa el trait `ManagesImportSessionLifecycle` y
+6. Registrar el origen en `App\Support\Imports\SupportImportServices::origins()` (mapa `SERVICES`; lo usan la
+   purga y los comandos de respaldo para resolver el servicio dueño) y sumar el paso a `ImportWizardService::STEPS`.
+   La importación hereda de `ImportSessionService` todo lo de retención: snapshot acumulativo NDJSON, cancelar
+   con `wipeSession`, cerrar definitivamente, revalidación al reanudar y `review_due`; no los reimplementes. El controlador usa el trait `ManagesImportSessionLifecycle` y
    registra las cuatro rutas nuevas (`GET session/{session_id}`, `POST session/{session_id}/resume`,
-   `GET session/{session_id}/backups`, `GET session/{session_id}/history`) además de `backup` con `backup_id`.
+   `GET session/{session_id}/backups`, `GET session/{session_id}/history`) además de `backup` con `backup_id` y,
+   desde la retención de respaldos, `POST session/{session_id}/close` (`closeDefinitively`).
    Decide si es **única por empresa** (por defecto, `singleSession()` true) o **por cuenta** (`singleSession()` false,
    `assertAccountFree` y, si `buildContext()` usa una sola sesión abierta, `guardResume`, como el paso 7).
 7. Portal: `XImportService` (API), `XImportParserService`, `X_KIND` con `masterAccountLabel`/`masterName`/
@@ -95,8 +98,8 @@ propio solo si los campos lo exigen.
 | # | Mejora | Por qué | Dónde |
 |---|---|---|---|
 | 1 | Completar RUT en bloque (archivo código → RUT, o aceptar la candidata única de todas las filas) | `RUT_REQUIRED` está en casi todas las filas pendientes de proveedores y emisores (440 y 97 en la foto local); hoy se resuelve fila por fila | Endpoint de acción en bloque en el servicio de rol + botón en la vista de trabajo |
-| 2 | Avisar en el portal cuándo la purga pausará o abortará una sesión abierta | A los 30 días sin actividad la purga pausa (con importadas) o aborta (sin importadas) | `presentSession` (fecha límite) + aviso en `work` |
+| 2 | Avisar en el portal cuándo la purga pausará o cancelará una sesión abierta | A los 30 días sin actividad la purga pausa (con importadas) o cancela con `wipeSession` (sin importadas) | `presentSession` (fecha límite) + aviso en `work` |
 | 3 | Requisito previo real entre pasos | Solo el paso 7 lo exige en la API (`unmetPrerequisites`); `depends_on` de 1 a 6 está vacío | Ver receta "Requisito previo" |
 | 4 | Sugerencia de caracteres con vocales tildadas | `BrokenCharacterRepair` pone `Ñ` a todo (`ALARCÓN` → `ALARCÑN`) | `BrokenCharacterRepair` + prueba |
-| 6 | Plazo de retención de los respaldos S3 | Datos personales sin plazo (PENDIENTE §31) | Regla de ciclo de vida del bucket o comando |
+| 6 | Plazo de retención de los respaldos S3 | Completadas y finalizadas se conservan siempre (excepción aceptada, validación legal pendiente: PENDIENTE §31) | Regla de ciclo de vida del bucket o comando |
 | 7 | Columnas SIGAD sin destino (bodegas, contactos, ejecutivos) | PENDIENTE §29 | Diseño nuevo |

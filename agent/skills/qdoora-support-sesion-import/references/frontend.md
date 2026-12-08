@@ -63,17 +63,31 @@ de avance; consulta `progress` cada 3 s; al recargar se retoma) → `paused` (se
 (completada/abortada: resumen y descargas). La etapa sale de `stage` (computed) según `session().status`.
 
 - **`paused`**: aviso «Sesión finalizada · N filas por retomar» (`pending_rows`, `imported_total`), botón
-  **Reanudar** (`resumePaused()` → `api.resume`, deja la sesión `in_progress` y vuelve a `work`), Cancelar si
-  `can_cancel` y, en el paso 7, «Importar otra cuenta» (`startOver()`). No ofrece adjuntar archivos.
+  **Reanudar** (`resumePaused()` → `api.resume`, deja la sesión `in_progress` y vuelve a `work`), **Cerrar
+  definitivamente** si `can_close` (`closeDefinitively()` → `api.closeDefinitively`, `POST session/{id}/close`),
+  Cancelar si `can_cancel` y, en el paso 7, «Importar otra cuenta» (`startOver()`). No ofrece adjuntar archivos.
+  Muestra las filas **en solo lectura**: `ImportWorkComponent` con `[readOnly]="stage() === 'paused'"` (sin edición,
+  omisión ni verificación en bloque) en la pestaña «Filas por retomar» (`pausedTab`), junto a «Historial y
+  respaldos». Si `review_due`, el aviso se pinta en rojo con la alerta «Sin actividad hace N días. Revise la
+  sesión: reanúdela o ciérrela definitivamente.» (`reviewAlertText(inactive_days)`); en el asistente la tarjeta del
+  paso lleva el chip «Por revisar» (`summary.review_due`).
 - **`ImportHistoryComponent`** (`consignee-import/import-history/`, `app-import-history`, entradas `companyId` y
   `session`): se muestra en `paused` y, con `has_imports`, en `closed`. Lista los respaldos
   (`api.backups`) con **Descargar** (`api.backupUrl(..., backup_id)`) y un visor paginado de solo lectura de las
-  filas importadas (`api.history` con `backupId`, búsqueda y página; `PAGE_SIZE`).
+  filas importadas (`api.history` con `backupId`, búsqueda y página; `PAGE_SIZE`). Los respaldos `superseded` o
+  `deleted` se listan sin botones («Reemplazado por uno más reciente» / «Eliminado»); los motivos tienen etiqueta
+  propia («Pausa por inactividad» = `auto_paused`, «Cierre definitivo» = `closed_manual`).
 - **Confirmaciones** (`ConfirmService`): *Finalizar* (`finalize()`) dice qué filas quedan por retomar
   (`finalizeRemainingText`) o que se completará; *Ejecutar* (`execute()`) agrega, si `first_execution`, la
   advertencia de que la sesión queda como la definitiva (sin otro archivo y, con la primera fila importada, sin
-  cancelar).
-- **Cancelar** solo se muestra con `session.can_cancel`.
+  cancelar). **Todo botón que elimina o cierra explica qué hace** (diálogo de tono `danger`, nunca un texto
+  genérico): *Cancelar* usa `cancelDiscardMessage(file_name, counts)` (el archivo por nombre, las filas cargadas,
+  los respaldos y el registro; «No se podrá recuperar nada») y *Cerrar definitivamente* usa
+  `closeDiscardMessage(counts)` (las filas que se descartan; en el respaldo solo quedan número y motivo, sin RUT ni
+  nombres; no se podrá reanudar).
+- **Cancelar** solo se muestra con `session.can_cancel`. Una sesión cancelada (`aborted`) muestra «Se eliminaron
+  los archivos y filas de esta sesión» y el encabezado **no** muestra el archivo (ya no existe en S3).
+- **Reanudar** avisa con una notificación que se volvieron a evaluar las filas pendientes (la API las revalida).
 - **Resolver** (`consignee-import.resolver.ts`): lee `?session=ID` y, si viene, carga esa sesión
   (`api.session(companyId, id)`; paso 7 desde el asistente); si no, `api.activeSession(companyId)` (la vigente).
 - **Asistente** (`import-wizard/`): el resumen agrega «N por retomar» (`pending_rows`) y cada cuenta del paso 7 con

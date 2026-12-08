@@ -22,7 +22,7 @@ y una migración por origen nuevo (`2026_11_12_110000` proveedores, `2026_11_13_
 | `file_name` | string | Nombre original del archivo (se usa al descargar el respaldo) |
 | `total_rows` | int | Filas que el lector del portal declaró al abrir (≤ 20.000) |
 | `format_code` | string(50) | `SIGAD_CLIENTES_V1`, `PROVEEDORES_V1`, `EMPLEADOS_V1`, `EMISORES_V1` (auditoría) |
-| `snapshot_path` | nullable | Ruta S3 del **último** snapshot versionado (`session-<Ymd-His>-<n>.json`); la lista completa vive en `import_session_backups` |
+| `snapshot_path` | nullable | Ruta S3 del **último** snapshot (`session-<Ymd-His>-<n>.ndjson`); el estado vivo/reemplazado vive en `import_session_backups` (cancelar la deja en `null`) |
 | `finalized_at` | timestamptz null | Se marca al finalizar (o al pausar la purga) y **no se borra al reanudar**: distingue «reanudada» de «nunca finalizada» para el asistente |
 | `purged_imported_count` | int, default 0 | Filas `imported` que la purga ya borró (están en un snapshot). Suma a `counts.imported` e `imported_total` y cuenta como importación (`hasImports`) |
 | `execution_log` | json | Arreglo de corridas: `{user_id, started_at, finished_at, imported, failed, skipped, pending}`. Sobrevive a la purga de filas: el asistente cuenta importados desde aquí |
@@ -117,40 +117,70 @@ usan en el alta del cliente aduanero.
 
 ## `import_session_backups` (modelo `App\Models\Imports\ImportSessionBackup`)
 
-Lista de respaldos en S3 por sesión. Solo lectura: nunca se actualiza ni borra una fila (la tabla cae en cascada
-con la sesión).
+Lista de respaldos en S3 por sesión. Nunca se borra una fila (la tabla cae en cascada con la sesión): un respaldo
+reemplazado o eliminado queda marcado con `superseded_at`/`deleted_at`, como auditoría. Migración
+`2026_12_08_120000_add_retention_to_import_session_backups` (la API falla en consultas a esta tabla hasta migrar).
 
 | Columna | Uso |
 |---|---|
 | `company_id`, `session_id` | Tenant y sesión (FK; la descarga valida ambos, 404 si el respaldo es de otra sesión) |
-| `kind` | `original` (el Excel, al abrir) · `snapshot` (fotografía JSON de la sesión) |
-| `reason` | `opened` · `finalized` · `completed` · `aborted` · `auto_paused` (purga pausó una abierta con importadas) · `purge` (snapshot previo a borrar filas importadas) |
+| `kind` | `original` (el Excel, al abrir) · `snapshot` (fotografía de la sesión) |
+| `reason` | `opened` · `finalized` · `completed` · `auto_paused` (purga pausó una abierta con importadas) · `closed_manual` (Cerrar definitivamente) · `purge` (snapshot previo a borrar filas importadas). `aborted` solo existe en respaldos antiguos: cancelar ya no escribe snapshot |
+| `format` | `json` (snapshots anteriores a la migración; se leen con respaldo) · `ndjson` (vigente; default de la columna: `json`) |
+| `superseded_at` | Se marca cuando un snapshot posterior lo reemplazó (lo arrastró y se subió bien) |
+| `deleted_at` | Se marca cuando el objeto se borró de S3 (reemplazo o cancelación). Reemplazado con `deleted_at` null = el borrado falló y la purga lo reintenta |
 | `path`, `rows_count`, `imported_count` | Ruta S3, filas fotografiadas e importadas entre ellas |
 | `created_by`, `created_at` | Usuario (null si lo escribió la purga) y fecha. Índice `idx_import_session_backups_session (session_id, created_at)` |
 
-La migración rellenó, por cada sesión de Soporte existente, `file_path` → `original/opened` y `snapshot_path` →
-`snapshot` (`completed` o `aborted` según su estado).
+La migración `2026_12_08_110000` rellenó, por cada sesión de Soporte existente, `file_path` → `original/opened` y
+`snapshot_path` → `snapshot` (`completed` o `aborted` según su estado) con conteos en 0; `imports:backfill-backup-counts`
+los recalcula para que el visor ofrezca «Ver filas».
+
+**Formato NDJSON (`ndjson-v1`, `ImportSnapshotWriter`).** Una línea de cabecera `{"type":"header","format":"ndjson-v1", …}`
+(sesión, motivo, ejecuciones, conteos y `unimported_rows_redacted`) y una línea `{"type":"item", …}` por fila, ordenadas
+por `row_number`. Si una fila está en la base y en el snapshot anterior gana la de la base. Se lee solo con
+`ImportSnapshotReader` (streaming, memoria constante): nunca cargues un snapshot completo en una petición.
+`config/imports.php`: `pause_review_days` (180) y `zero_days_environments` (`local`, `testing`).
 
 ## Respaldo en S3 y retención
 
 - Carpeta: `company/{company_id}/imports/{consignees|suppliers|employees|issuers|…}/{session_id}/` (la de cada
   servicio dueño, `backupFolder()`).
 - `original.xls(x)`: se sube al abrir la sesión (respaldo `opened`). Los snapshots son
-  `session-<Ymd-His>-<n>.json` (`n` = ordinal del snapshot de la sesión): sesión, conteos, `execution_log`, el
-  `reason` y todas las filas con original, normalizada, errores y resultado. Se escribe uno al finalizar, completar,
-  abortar, pausar por purga y antes de borrar filas importadas; **nunca se sobrescribe**.
+  `session-<Ymd-His>-<n>.ndjson` (`n` = ordinal del snapshot de la sesión): sesión, conteos, `execution_log`, el
+  `reason` y las filas con original, normalizada, errores y resultado. Se escribe uno al finalizar, completar,
+  cerrar definitivamente, pausar por purga y antes de borrar filas importadas. **Es acumulativo**: arrastra las
+  importadas del snapshot vivo anterior (las que la purga ya borró de la base siguen ahí) y, solo si el nuevo se
+  subió bien, lo reemplaza (`supersede`: borra el objeto de S3 y marca `superseded_at`/`deleted_at`). A lo más hay
+  un original y un snapshot vivos por sesión. `writeSnapshot` corre bajo `Cache::lock("import-snapshot:{id}")` y
+  sube con `S3FileService::uploadStreamOrFail`, que lanza si falla (el disco `s3` tiene `throw=false`).
+- **Minimización (Ley 21.719):** el snapshot de `completed` y `closed_manual` guarda de las filas no importadas solo
+  `row_number`, `status`, `skip_reason`, `error_codes`, `warning_codes` y `redacted=true` (`redactRow`), sin RUT,
+  nombres ni candidatos; las importadas van completas. Mientras la sesión está `paused` el snapshot va completo
+  porque esas filas se pueden retomar (y se retoman siempre desde `import_items`).
 - Descarga solo con URL firmada de 5 minutos (`GET .../session/{id}/backup?file=original|snapshot` o
   `?backup_id=ID`), con log. El visor de historial lee el snapshot desde S3 y devuelve solo la página
-  (`GET .../session/{id}/history`).
+  (`GET .../session/{id}/history`). Un respaldo reemplazado o eliminado responde 404.
 - **Purga** `imports:purge-closed-items --days=30` (diaria 03:30; opciones `--session=ID` y `--days=0`, este
-  último solo fuera de producción: en producción el mínimo es 1 día). Resuelve el servicio dueño de cada origen
+  último solo en `config('imports.zero_days_environments')` (`local`, `testing`); en otro ambiente el mínimo es 1 día). Resuelve el servicio dueño de cada origen
   (mapa `SERVICES`); ya no usa `ConsigneeImportService` para todo.
 
 | Sesión (inactiva hace > N días) | Acción |
 |---|---|
 | `initialized`/`in_progress` **con** importadas | → `paused` (snapshot `auto_paused`, marca `finalized_at`): no se pierde lo pendiente |
-| `initialized`/`in_progress` **sin** importadas | → `aborted` (con respaldo) |
+| `initialized`/`in_progress` **sin** importadas | → `aborted` con `wipeSession` (borra original, filas y respaldos; no escribe snapshot) |
 | `paused` | Escribe un snapshot (`purge`) y solo entonces borra las filas `imported`, sumándolas a `purged_imported_count`. Conserva las importadas cuyo `group_key` tenga hermanas sin importar. Las no ejecutadas se conservan. Si S3 falla no se borra nada |
-| `completed`/`aborted` con `snapshot_path` | Borra todas sus filas (la copia completa queda en S3), como antes |
+| `completed`/`aborted` con `snapshot_path` | Borra todas sus filas (la copia queda en S3, redactada en las no importadas), como antes |
+| Snapshots reemplazados sin `deleted_at` | Reintenta el borrado en S3 |
+| `aborted` con respaldos sin `deleted_at` | Reintenta `wipeSession`, salvo las que importaron filas con el modelo anterior (`hadImportedRows`: importadas en la base, `purged_imported_count` o `execution_log` con importadas): su respaldo es evidencia y nunca se borra |
 
-- Plazo de los respaldos en S3: **sin definir** (PENDIENTE §31, «Alcance ampliado 2026-12-08», Ley 21.719).
+**Retención por estado**
+
+| Estado | Qué se conserva en S3 |
+|---|---|
+| `completed` y finalizadas (incluye `closed_manual`) | Original y último snapshot **siempre**, sin expiración (excepción aceptada en PENDIENTE §31; validación legal pendiente) |
+| `aborted` (cancelada) | Nada: sin archivo ni filas (salvo las que importaron con el modelo anterior) |
+| `paused` | Original y snapshot vivos; sin borrado automático. A los 180 días sin actividad se marca `review_due` («por revisar») y Soporte decide: reanudar o cerrar definitivamente |
+
+- Plazo de expiración de los respaldos conservados: **sin definir** (PENDIENTE §31, Ley 21.719).
+- Comandos de datos (simulan por defecto, `--fix` aplica; los corre el usuario, nunca el agente): ver diagnostico.md.

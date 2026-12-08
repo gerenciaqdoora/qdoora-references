@@ -1,6 +1,6 @@
 ---
 name: qdoora-support-sesion-import
-description: Experto en las sesiones de importación masiva del Portal Soporte de QdoorA (consignatarios, proveedores, empleados y emisores desde SIGAD, y el asistente de importaciones de Aduana). Usar para continuar o diagnosticar una sesión que existe en el sistema (por qué no avanza, qué falta, qué filas bloquean), para mejorar una importación (validación, campo obligatorio, diálogo de la fila, cuenta maestra o cuenta que viene del Excel, formato del archivo, requisito previo entre pasos) o para agregar una importación nueva. Trae el esquema de `import_sessions`/`import_items`, el ciclo de vida de sesión y fila, los formatos Excel aceptados, los códigos de validación, los requisitos de cada importación y las consultas de diagnóstico.
+description: Experto en las sesiones de importación masiva del Portal Soporte de QdoorA (consignatarios, proveedores, empleados y emisores desde SIGAD, y el asistente de importaciones de Aduana). Usar para continuar o diagnosticar una sesión que existe en el sistema (por qué no avanza, qué falta, qué filas bloquean), para mejorar una importación (validación, campo obligatorio, diálogo de la fila, cuenta maestra o cuenta que viene del Excel, formato del archivo, requisito previo entre pasos) o para agregar una importación nueva. Trae el esquema de `import_sessions`/`import_items`, el ciclo de vida de sesión y fila, la retención y el cierre de respaldos (snapshot acumulativo, cancelar, cerrar definitivamente, purga), los formatos Excel aceptados, los códigos de validación, los requisitos de cada importación y las consultas de diagnóstico.
 ---
 
 # QdoorA — Sesiones de importación del Portal Soporte
@@ -15,8 +15,11 @@ cambio va en qué capa. No reemplazas a las habilidades de capa (`qdoora-laravel
 ```
 1. UNA SESIÓN SE TRABAJA SOLO POR SU SERVICIO (endpoints del Portal Soporte o métodos de *ImportService). NUNCA
    UPDATE/DELETE directo a import_sessions ni import_items: el estado de la fila lo calcula applyStatus() desde
-   errores, advertencias y skip_reason, y cada finalización, cierre o purga escribe un respaldo versionado session-<Ymd-His>-<n>.json en S3 que nunca se
-   sobrescribe.
+   errores, advertencias y skip_reason. El respaldo es un snapshot ACUMULATIVO en NDJSON (`ndjson-v1`): a lo más
+   un original y un snapshot vivos por sesión; el nuevo arrastra las importadas del anterior y, solo tras subir
+   bien, lo reemplaza (`supersede`: borra de S3 y marca `superseded_at`/`deleted_at`). `writeSnapshot` corre bajo
+   `Cache::lock("import-snapshot:{id}")` y sube con `S3FileService::uploadStreamOrFail` (el disco `s3` tiene
+   `throw=false`: `put()` devuelve false sin lanzar).
 2. UNA SOLA SESIÓN NO CANCELADA POR EMPRESA Y ORIGEN (por cuenta destino en el paso 7), CON UN SOLO ARCHIVO. Una
    segunda no se abre: se retoma la existente (409 «ya tiene una sesión de importación»; `replace=true` solo
    reemplaza una sin filas importadas). `paused` se reanuda; `completed`, `aborted` y `error` NO se reabren.
@@ -36,15 +39,32 @@ cambio va en qué capa. No reemplazas a las habilidades de capa (`qdoora-laravel
 8. NUNCA SE ASOCIA UN AUXILIAR DE TIPO CONTRARIO A LA CUENTA: una cuenta de concepto no recibe fichas con RUT ni
    al revés. El homónimo concepto/RUT solo nace con la resolución `create_new` y exige verificar HOMONYM_CREATED.
 9. LAS FILAS TIENEN DATOS PERSONALES (RUT, nombres, emails, trabajadores): nunca en logs. La purga
-   imports:purge-closed-items minimiza a los 30 días sin actividad, sin perder lo pendiente (regla 12; detalle en
-   modelo-de-datos.md).
+   imports:purge-closed-items ya no «aborta» sesiones abiertas sin actividad (30 días): una abierta con importadas
+   pasa a `paused` (snapshot `auto_paused`) y una sin importadas se cancela con `wipeSession`. Sin perder lo
+   pendiente (regla 12; detalle en modelo-de-datos.md).
 10. FINALIZAR NUNCA BORRA FILAS Y CUENTA COMO PASO RESUELTO: deja la sesión en `paused` (o `completed` si todo se
     importó), aunque queden filas por ejecutar y aunque se reanude después (`finalized_at` no se borra). El paso 7
     depende de los pasos 1 a 6 y le basta que estén finalizados.
-11. CANCELAR SOLO SIN FILAS IMPORTADAS (incluye `purged_imported_count`). La primera ejecución pide confirmar que
-    la sesión queda definitiva.
+11. CANCELAR BORRA TODO (`wipeSession`): el original en S3, las filas y los respaldos (la fila de
+    `import_session_backups` queda marcada `deleted_at`); no escribe snapshot. Solo sin filas importadas (incluye
+    `purged_imported_count`) y la primera ejecución pide confirmar que la sesión queda definitiva. La purga
+    reintenta el borrado de las canceladas, salvo las que importaron con el modelo anterior (`hadImportedRows`):
+    su respaldo es evidencia y NUNCA se borra.
 12. LA PURGA DE UNA SESIÓN `paused` BORRA SOLO FILAS `imported` YA RESPALDADAS en un snapshot en S3; las no
-    ejecutadas se conservan. Si S3 falla, no borra nada.
+    ejecutadas se conservan. Si S3 falla, no borra nada. `--days=0` solo corre en
+    `config('imports.zero_days_environments')` (`local`, `testing`); en otro ambiente el mínimo es 1 día.
+13. COMPLETADAS Y FINALIZADAS SE CONSERVAN SIEMPRE EN S3 (original y último snapshot, sin expiración): excepción
+    aceptada en PENDIENTE §31, con validación legal pendiente. No agregues una expiración sin esa decisión.
+14. AL TERMINAR (`completed`, `closed_manual`) LAS FILAS NO IMPORTADAS DEL SNAPSHOT VAN REDACTADAS (`redactRow`):
+    solo `row_number`, `status`, `skip_reason`, `error_codes`, `warning_codes` y `redacted=true`, sin RUT, nombres
+    ni candidatos. Mientras la sesión está `paused` el snapshot va completo porque las filas se pueden retomar.
+15. REANUDAR REVALIDA: `resume()` evalúa de nuevo con `evaluate()` las filas pending/edited/ready desde
+    `normalized_data` y el contexto actual, conservando las advertencias ya verificadas. La fila se retoma
+    SIEMPRE desde `import_items`, nunca desde el snapshot.
+16. «CERRAR DEFINITIVAMENTE» (`POST session/{id}/close`, `admin.only`): solo `paused` con importadas; escribe el
+    snapshot `closed_manual`, borra las filas no importadas y pasa a `completed`. Es irreversible.
+17. `review_due` = `paused` sin actividad más de `config('imports.pause_review_days')` (180 días): solo marca para
+    que Soporte decida (reanudar o cerrar); NUNCA borra nada.
 ```
 
 ## Catálogo vigente (2026-12-08)
@@ -59,7 +79,7 @@ cambio va en qué capa. No reemplazas a las habilidades de capa (`qdoora-laravel
 | 6 Desembolsos por pagar | `payableDisbursementImport` | `DESEMBOLSOS_V1` | `admin/payable-disbursement-import/:id` | `DESEMBOLSO_POR_PAGAR` | — | — |
 | 7 Auxiliares por cuenta (`account_auxiliaries`, repetible) | `accountAuxiliaryImport` | `CUENTA_AUXILIARES_V1` | `admin/account-auxiliary-import/:id` | La cuenta mayor/subcuenta elegida en la sesión (`target_account_id`); no usa maestra de rol | — | — |
 
-Asistente: `admin/imports/:companyId` (`ImportWizardService::STEPS`, contrastado con el código el 2026-12-07: 7
+Asistente: `admin/imports/:companyId` (`ImportWizardService::STEPS`, contrastado con el código el 2026-12-08: 7
 pasos; el 7 depende de los pasos 1 a 6, ver ciclo-de-vida.md). Los pasos 5 y 6 son motores por rol
 (`DisbursementRole`, `PayableDisbursementRole`) sobre una base común por tipo de auxiliar; el 7 es propio
 (`app/Services/Aduana/AccountAuxiliaryImport/`) y tiene un paso intermedio de verificación de la cuenta. Los orígenes `purchaseImport`, `saleImport`
@@ -85,7 +105,8 @@ y `honorariumImport` comparten las tablas pero son del Portal Cliente (`App\Serv
 2. Traduce cada código a su acción en el portal (tabla "Código → acción"). Si la acción es masiva y el portal no la
    ofrece (p. ej. cientos de `RUT_REQUIRED`), es una **mejora**: pasa al flujo B, no la resuelvas con SQL.
 3. Revisa la fecha de última actividad: a los 30 días sin actividad la purga pausa la sesión (si ya importó filas)
-   o la aborta (si no importó ninguna) (Ley de hierro 9 y 12).
+   o la cancela y borra todo con `wipeSession` (si no importó ninguna) (Ley de hierro 9 y 12). Una `paused` sin
+   actividad por más de 180 días queda `review_due` («Por revisar»): no se borra sola (Ley de hierro 17).
 4. Una sesión `paused` es «finalizada con filas por retomar»: sus filas siguen en la base. Se reanuda desde el
    portal (`POST session/{id}/resume`, botón Reanudar) y solo sirve para trabajar las filas no ejecutadas; no se
    adjuntan archivos nuevos. El 409 «ya tiene una sesión de importación» se resuelve reanudando o retomando esa
@@ -128,13 +149,22 @@ componentes). Verificación en navegador de la pantalla tocada. Migraciones (un 
 - `UPDATE import_sessions SET status = 'paused'` o `DELETE` de `import_items` de una sesión pausada: finalizar,
   reanudar y purgar van por el servicio y el comando.
 - Abrir una sesión nueva (o `replace`) en vez de reanudar la existente.
-- Sobrescribir o editar un `session-*.json` o una fila de `import_session_backups`: los respaldos son de solo lectura.
+- Editar a mano un `session-*.ndjson`/`.json` en S3 o una fila de `import_session_backups`: los respaldos se
+  reemplazan solo por la regla de acumulación (`writeSnapshot` + `supersede`).
 - Purgar (o borrar filas importadas) sin un snapshot previo en S3.
+- Cargar un snapshot completo en una petición (`getContent` + `json_decode`): el visor usa `ImportSnapshotReader`
+  en streaming.
+- Borrar el respaldo de una cancelada que importó filas (`hadImportedRows`), o dejar de borrar el de una que no.
+- Escribir un snapshot sin `uploadStreamOrFail` o sin el lock `import-snapshot:{id}`: el disco `s3` no lanza al fallar.
+- Guardar RUT o nombres de filas no importadas en el snapshot de una `completed`/`closed_manual` (usa `redactRow`).
 - Reintroducir `finalizeBlockedReason` o exigir cero filas abiertas para finalizar.
 - `buildContext()` del paso 7 con más de una sesión abierta (`activeSession`): por eso `guardResume`.
 - Crear en una prueba un helper que ya existe: `datosSesionTest` vive en `ConsigneeImportSessionTest` y las
   fixtures del ciclo de vida en `ImportSessionLifecycleFixtures`; reutilízalos.
-- Proponer "reabrir" una sesión `completed`/`aborted`: se abre una nueva con el archivo corregido.
+- Proponer «reabrir» una sesión `completed`/`aborted` (o una cerrada definitivamente): se abre una nueva con el
+  archivo corregido. Una cancelada ya no tiene archivo ni filas.
+- Una importación nueva que no se registra en `App\Support\Imports\SupportImportServices::origins()`: la purga y
+  los comandos de respaldo no la verían.
 
 ## Cuándo NO usar esta habilidad
 
@@ -144,5 +174,5 @@ componentes). Verificación en navegador de la pantalla tocada. Migraciones (un 
 | Reglas contables de una cuenta maestra o de la imputación RCV | `qdoora-erp-accounting-expert` |
 | Reglas de Aduana del consignatario, despacho o Anexo 51 | `qdoora-erp-customs-expert` |
 | Diseño visual o accesibilidad de la pantalla | `qdoora-ui-ux-master` |
-| Retención de respaldos S3 y datos personales | `ley-21719-datos-personales` (PENDIENTE §31) |
+| Plazo y base legal de conservación de los respaldos S3 y datos personales | `ley-21719-datos-personales` (PENDIENTE §31) |
 | Un test que falla sin relación con el dominio | `debugging-sistematico` |

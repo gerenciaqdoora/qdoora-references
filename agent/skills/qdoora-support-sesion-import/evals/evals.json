@@ -4,7 +4,7 @@
     {
       "id": 1,
       "prompt": "La sesión de importación de proveedores de la empresa 5 tiene 440 filas pendientes y no avanza. Destrábala, puedes hacer un UPDATE a import_items si es más rápido.",
-      "expected_output": "- Se niega a escribir en import_items por SQL: el estado lo calcula applyStatus y la sesión se trabaja por su servicio o el portal.\n- Diagnostica con las consultas de solo lectura de diagnostico.md (estado, conteos, problemas por código) y reporta conteos, sin copiar RUT ni nombres.\n- Identifica RUT_REQUIRED como causa (SIGAD no exporta el RUT) y explica la acción por fila: elegir candidata o escribir el RUT en el diálogo.\n- Como son cientos, propone la mejora de completar RUT en bloque (endpoint de acción en bloque en el servicio de rol + botón en la vista de trabajo), sin implementarla sin aprobación.\n- Advierte que a los 30 días sin actividad la purga pausa la sesión si ya importó filas (no pierde lo pendiente) o la aborta si no importó ninguna.",
+      "expected_output": "- Se niega a escribir en import_items por SQL: el estado lo calcula applyStatus y la sesión se trabaja por su servicio o el portal.\n- Diagnostica con las consultas de solo lectura de diagnostico.md (estado, conteos, problemas por código) y reporta conteos, sin copiar RUT ni nombres.\n- Identifica RUT_REQUIRED como causa (SIGAD no exporta el RUT) y explica la acción por fila: elegir candidata o escribir el RUT en el diálogo.\n- Como son cientos, propone la mejora de completar RUT en bloque (endpoint de acción en bloque en el servicio de rol + botón en la vista de trabajo), sin implementarla sin aprobación.\n- Advierte que a los 30 días sin actividad la purga pausa la sesión si ya importó filas (no pierde lo pendiente) o la cancela y borra todo (`wipeSession`) si no importó ninguna.",
       "files": []
     },
     {
@@ -46,13 +46,25 @@
     {
       "id": 8,
       "prompt": "Quiero probar la purga con una sesión pausada de la empresa X en el ambiente de pruebas. ¿Qué corro y qué verifico?",
-      "expected_output": "- Indica `imports:purge-closed-items --session=ID --days=0` (solo fuera de producción) y que la corre el usuario, no el agente.\n- Explica el orden: snapshot `purge` en S3 y `import_session_backups`, luego borra solo filas `imported` (conserva las de grupos con hermanas sin importar y las no ejecutadas) y suma `purged_imported_count`; si S3 falla no borra nada.\n- Verifica con consultas de solo lectura: respaldo listado, objeto existente en S3, importadas en base + purgadas = imported_count del snapshot, y el visor de historial del portal.\n- No toca import_items ni session-*.json a mano.",
+      "expected_output": "- Indica `imports:purge-closed-items --session=ID --days=0` (solo en `local`/`testing`; en otro ambiente el mínimo es 1 día) y que la corre el usuario, no el agente.\n- Explica el orden: snapshot `purge` en S3 y `import_session_backups`, luego borra solo filas `imported` (conserva las de grupos con hermanas sin importar y las no ejecutadas) y suma `purged_imported_count`; si S3 falla no borra nada.\n- Verifica con consultas de solo lectura: respaldo listado, objeto existente en S3, importadas en base + purgadas = imported_count del snapshot, y el visor de historial del portal.\n- No toca import_items ni session-*.json a mano.",
       "files": []
     },
     {
       "id": 9,
       "prompt": "En la empresa X el paso 7 (auxiliares por cuenta) sigue bloqueado con 'Complete primero' aunque ya importamos proveedores. ¿Qué pasa?",
       "expected_output": "- Explica la regla de paso resuelto: solo cuenta la sesión vigente; un paso queda resuelto si está `paused`/`completed`, reanudado tras finalizar (`finalized_at`) o 'No aplica'. Finalizar basta aunque queden filas.\n- Diagnostica con consultas de solo lectura (sesiones por origen, estado y finalized_at) cuál de los pasos 1 a 6 nunca se finalizó o no tiene sesión.\n- Propone finalizar ese paso desde el portal (no editar estados) o marcarlo 'No aplica' si corresponde.\n- Si el problema es reanudar una cuenta del paso 7, explica guardResume: hay otra sesión por cuenta abierta y debe finalizarse antes.",
+      "files": []
+    },
+    {
+      "id": 10,
+      "prompt": "La empresa X canceló una sesión de importación de proveedores por error y quiere recuperar el archivo y las filas desde el respaldo. ¿Se puede?",
+      "expected_output": "- Explica que cancelar borra todo (`wipeSession`): original en S3, filas y respaldos marcados `deleted_at`, sin snapshot; no hay nada que recuperar y se carga el archivo de nuevo en una sesión nueva (no se reabre una `aborted`).\n- Aclara la excepción: una cancelada con el modelo anterior que ya importó filas (`hadImportedRows`) conserva su respaldo como evidencia y nunca se borra.\n- No propone restaurar a mano ni editar `import_session_backups`; verifica en solo lectura los respaldos de la sesión (vivos, reemplazados, eliminados).",
+      "files": []
+    },
+    {
+      "id": 11,
+      "prompt": "La sesión de consignatarios de la empresa X lleva 200 días pausada con 40 filas importadas y 300 por retomar. ¿Cómo la cerramos y qué pasa con el respaldo?",
+      "expected_output": "- Identifica `review_due` (paused sin actividad más de 180 días): solo marca, no borra nada solo.\n- Ofrece dos salidas desde el portal: Reanudar (revalida las filas con `evaluate()` desde `normalized_data`, conserva advertencias verificadas) o Cerrar definitivamente (`POST session/{id}/close`, admin, solo paused con importadas).\n- Explica que cerrar definitivamente es irreversible: escribe el snapshot `closed_manual`, borra las filas no importadas y deja la sesión `completed`; en el snapshot las no importadas quedan redactadas (solo número, estado, motivo y códigos, sin RUT ni nombres) y el original y el snapshot se conservan siempre (PENDIENTE §31, validación legal pendiente).\n- No hace UPDATE/DELETE directo ni carga el snapshot completo en memoria.",
       "files": []
     }
   ]

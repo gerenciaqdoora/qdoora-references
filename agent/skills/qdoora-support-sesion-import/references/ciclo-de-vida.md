@@ -10,10 +10,13 @@ initialized ──(primera edición, omisión o verificación)──▶ in_progr
      │                                                         └──(quedan filas sin importar u omitidas)┘
      │                                                         └──(worker caído > 10 min: findSession la recupera)
 in_progress ──(Finalizar, quedan filas sin importar)──▶ paused      (snapshot `finalized`; finalized_at)
-paused ──(Reanudar)──▶ in_progress                                   (guardResume en el paso 7)
+paused ──(Reanudar)──▶ in_progress                                   (guardResume en el paso 7; revalida las filas)
+paused ──(Cerrar definitivamente, solo con importadas)──▶ completed  (snapshot `closed_manual`; irreversible)
+paused ──(180 días sin actividad)──▶ paused «por revisar»            (`review_due`: solo marca, no cambia de estado ni borra)
 in_progress ──(Finalizar o ejecución, todo importado)──▶ completed   (snapshot `completed`; final)
-initialized | in_progress | paused ──(Cancelar, SOLO sin filas importadas)──▶ aborted
-initialized | in_progress ──(30 días sin actividad: purga)──▶ paused si hay importadas · aborted si no hay
+initialized | in_progress | paused ──(Cancelar, SOLO sin filas importadas)──▶ aborted   (`wipeSession`: no queda nada)
+initialized | in_progress ──(30 días sin actividad: purga)──▶ paused (snapshot `auto_paused`) si hay importadas
+                                                              · aborted con `wipeSession` si no hay
 ```
 `error` existe en el CHECK pero el motor de Soporte no lo usa. `completed`, `aborted` y `error` son finales:
 `assertEditable` responde 409 "La sesión de importación está cerrada.". `paused` permite leer (filas, progreso,
@@ -24,12 +27,13 @@ trabajar sus filas.». Las filas conservan su estado al finalizar (pending, edit
 
 | Operación | Regla |
 |---|---|
-| Abrir (`openSession`) | Bajo el advisory lock por empresa+origen. Hay **una sola sesión no cancelada** (`currentSession`: la más reciente que no es `aborted`/`error`) con **un solo archivo** (`singleSession()` true). Si existe: con filas importadas (`hasImports`, que suma `purged_imported_count`) → 409 «retómela o finalícela»; sin importadas y trabajada → exige `replace=true` y la aborta; si no, 409 «ya tiene una sesión de importación… retómela desde el asistente». Registra el respaldo `original/opened` |
+| Abrir (`openSession`) | Bajo el advisory lock por empresa+origen. Hay **una sola sesión no cancelada** (`currentSession`: la más reciente que no es `aborted`/`error`) con **un solo archivo** (`singleSession()` true). Si existe: con filas importadas (`hasImports`, que suma `purged_imported_count`) → 409 «retómela o finalícela»; sin importadas y trabajada → exige `replace=true` y la cancela (con `wipeSession`: no deja archivo ni filas); si no, 409 «ya tiene una sesión de importación… retómela desde el asistente». Registra el respaldo `original/opened` |
 | Finalizar (`finalize`) | No exige filas cerradas. Marca `finalized_at`, escribe snapshot (`finalized` o `completed`) y deja `paused` si queda alguna fila pendiente, en revisión, lista, fallida u **omitida**, o `completed` si todo se importó. Devuelve `{status, counts, pending_rows}`. **Nunca borra filas** |
-| Reanudar (`resume`) | Solo `paused` → `in_progress` (409 si no está pausada). Sirve para trabajar las filas existentes; no admite archivos nuevos y no vuelve a bloquear a los pasos que dependen de ella |
-| Cancelar (`abort`) | Solo `initialized`/`in_progress`/`paused` y **sin importadas**; si no, 409 «La sesión ya importó filas: no se puede cancelar, finalícela.» |
+| Reanudar (`resume`) | Solo `paused` → `in_progress` (409 si no está pausada). **Revalida** (`revalidateOpenRows`): reevalúa con `evaluate()`, desde `normalized_data` y el contexto actual de la empresa, las filas `pending`/`edited`/`ready` (otro usuario pudo crear la ficha o tomar el código mientras estuvo en pausa), conserva las advertencias ya verificadas y recalcula grupos (`afterItemsChanged`); el log lleva `revalidated_rows`. Las `failed` se reintentan con su botón. La fila se retoma desde `import_items`, nunca desde el snapshot. No admite archivos nuevos y no vuelve a bloquear a los pasos que dependen de ella |
+| Cancelar (`abort`) | Solo `initialized`/`in_progress`/`paused` y **sin importadas**; si no, 409 «La sesión ya importó filas: no se puede cancelar, finalícela.» **Borra todo** (`wipeSession`): el original y cualquier snapshot en S3, las filas y `snapshot_path`; las filas de `import_session_backups` se conservan con `deleted_at` (auditoría). No escribe snapshot. `replace=true` cancela la sesión previa de la misma forma |
+| Cerrar definitivamente (`closeDefinitively`) | Solo `paused` **con importadas** (409 «Solo se puede cerrar definitivamente una sesión finalizada con filas importadas.»). Escribe el snapshot `closed_manual` (filas no importadas redactadas), borra de la base las filas no importadas y deja `completed`. Irreversible. Ruta `POST session/{id}/close`, dentro del grupo `admin.only` |
 | Ejecutar (`finishExecution`) | Cierra `completed` solo si no quedan filas abiertas **ni omitidas**; con omitidas vuelve a `in_progress` y Soporte decide cuándo finalizar |
-| Respaldos | `writeSnapshot` crea un `session-<Ymd-His>-<n>.json` por finalización, cierre o purga y actualiza `snapshot_path`; ver modelo-de-datos.md |
+| Respaldos | `writeSnapshot` (bajo `Cache::lock("import-snapshot:{id}")`, subida con `uploadStreamOrFail`) escribe un snapshot **acumulativo** NDJSON `session-<Ymd-His>-<n>.ndjson` al finalizar, completar, cerrar definitivamente, pausar por purga y antes de borrar importadas: arrastra las importadas del vivo anterior y, ya subido, lo reemplaza (`supersede`). Quedan a lo más un original y un snapshot vivos por sesión. Detalle y retención en modelo-de-datos.md |
 
 **Fila**: `pending` / `edited` / `ready` / `skipped` se recalculan con `applyStatus` (ver modelo-de-datos.md);
 `imported` es final; `failed` lo deja el executor y se corrige editando o re-ejecutando.
@@ -77,9 +81,10 @@ FormRequests con `authorizeAdmin()`. Respuesta `{ success, message, data }`.
 | `GET session/{id}/progress` | `{status, total, counts}` (el portal la consulta cada 3 s) |
 | `POST session/{id}/finalize` | Finalizar: `{status: paused\|completed, counts, pending_rows}` |
 | `POST session/{id}/resume` | Reanudar (`paused` → `in_progress`); devuelve la sesión presentada |
-| `GET session/{id}/backups` | Lista de `import_session_backups`: `[{id, kind, reason, rows_count, imported_count, created_at, created_by}]` |
-| `GET session/{id}/history` | Visor de solo lectura: `backup_id?` (por defecto el último snapshot con importadas), `search`, `page`, `size` (≤ 100) → `{backup_id, records[{row_number, original, normalized, result}], pagination}`. Lee el snapshot de S3 y filtra las `imported` |
-| `GET session/{id}/backup?file=original|snapshot` o `?backup_id=ID` | URL firmada 5 min (`file=snapshot` = el último) |
+| `POST session/{id}/close` | Cerrar definitivamente (`admin.only`): solo `paused` con importadas; devuelve la sesión presentada («Sesión cerrada definitivamente.») |
+| `GET session/{id}/backups` | Lista de `import_session_backups`: `[{id, kind, reason, rows_count, imported_count, created_at, created_by, format, superseded, deleted}]` (incluye los reemplazados y eliminados) |
+| `GET session/{id}/history` | Visor de solo lectura: `backup_id?` (por defecto el último snapshot con importadas), `search`, `page`, `size` (≤ 100) → `{backup_id, records[{row_number, original, normalized, result}], pagination}`. Lee el snapshot vivo de S3 **por streaming** (`ImportSnapshotReader::page`) y filtra las `imported`; con un `backup_id` reemplazado o eliminado responde 404 «El respaldo ya no existe: fue reemplazado por uno más reciente o eliminado.» |
+| `GET session/{id}/backup?file=original|snapshot` o `?backup_id=ID` | URL firmada 5 min (`file=snapshot` = el vivo, `file=original` = el original vivo); con `backup_id` de un respaldo reemplazado o eliminado responde 404 «El respaldo ya no existe…»; con `file=` y ninguno vivo, 404 «La sesión no tiene ese respaldo.» |
 | `DELETE session/{id}` | Cancelar (aborted), solo sin filas importadas |
 | `PUT items/{id}` | Fila normalizada editada → reevalúa |
 | `POST items/{id}/verify` | `codes[]` de advertencias de esa fila |
@@ -93,7 +98,11 @@ y `v1/support/companies/{id}/rcv-defaults` (cuentas RCV por defecto y su aplicac
 
 **Sesión presentada (`presentSession`)** agrega: `finalized_at`, `imported_total` (importadas en la base +
 `purged_imported_count`), `pending_rows` (no importadas), `has_imports`, `can_cancel` (abierta o pausada y sin
-importadas), `can_resume` (`paused`) y `first_execution` (sin corridas en `execution_log`).
+importadas), `can_resume` (`paused`), `first_execution` (sin corridas en `execution_log`), `review_due`
+(`paused` sin actividad más de `imports.pause_review_days`, 180 días; solo avisa), `inactive_days` (días sin
+actividad; solo en `paused`, `null` en otro estado) y `can_close` (`paused` con importadas: habilita «Cerrar
+definitivamente»). `has_backup.original|snapshot` sale ahora de `import_session_backups` (vivos, sin
+`deleted_at`), no de `file_path`/`snapshot_path`.
 
 ## Requisitos (`requirements()`)
 
@@ -122,7 +131,7 @@ impuesto IVA GENERAL de la empresa.
 | Sin sesión + marca «No aplica» | `not_applicable` | Sí |
 | Sin sesión o solo `aborted` | `pending` | No |
 
-  Sesiones antiguas `completed` siguen resolviendo. `summary.pending_rows` cuenta las filas no importadas de la última sesión (el portal pinta «N por retomar»).
+  Sesiones antiguas `completed` siguen resolviendo. `summary.pending_rows` cuenta las filas no importadas de la última sesión (el portal pinta «N por retomar») y `summary.review_due` indica si esa sesión pausada está por revisar (chip «Por revisar»).
 - **Paso 7 (repetible)**: se evalúa por cuenta (cada cuenta con su sesión) y se resuelve solo con su cierre manual
   (`markFinished`, que ignora las cuentas `paused`: solo exige no tener sesiones `initialized`/`in_progress`/
   `processing` y al menos una cuenta importada). Sus particularidades: `singleSession()` es false (la unicidad es

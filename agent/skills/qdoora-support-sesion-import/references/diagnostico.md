@@ -102,6 +102,45 @@ echo "importadas conservadas por grupo $kept" . PHP_EOL;
 `S3FileService` es el que usa `ImportSessionService`. No imprimas el contenido de los respaldos: reporta conteos y
 rutas, no filas.
 
+**Retención de respaldos (solo lectura).** A lo más un original y un snapshot vivos por sesión:
+
+```php
+$origins = ['consigneeImport', 'supplierImport', 'employeeImport', 'issuerImport', 'disbursementImport', 'payableDisbursementImport', 'accountAuxiliaryImport'];
+// Respaldos vivos vs reemplazados/eliminados por sesión
+$b = DB::table('import_session_backups as b')->join('import_sessions as s', 's.id', '=', 'b.session_id')
+    ->whereIn(DB::raw('s.origin::text'), $origins)
+    ->selectRaw("b.session_id, s.status, b.kind,
+        count(*) filter (where b.superseded_at is null and b.deleted_at is null) as vivos,
+        count(*) filter (where b.superseded_at is not null) as reemplazados,
+        count(*) filter (where b.deleted_at is not null) as eliminados")
+    ->groupBy('b.session_id', 's.status', 'b.kind')->orderBy('b.session_id')->get();
+foreach ($b as $r) { echo implode(' | ', [$r->session_id, $r->status, $r->kind, "vivos $r->vivos", "reemplazados $r->reemplazados", "eliminados $r->eliminados"]) . PHP_EOL; }
+// Sesiones con más de un snapshot vivo (no debería haber: `writeSnapshot` reemplaza todos los vivos; si aparece, revisa ese camino)
+echo 'con más de un snapshot vivo: ' . json_encode(DB::table('import_session_backups')->where('kind', 'snapshot')->whereNull('superseded_at')->whereNull('deleted_at')
+    ->groupBy('session_id')->havingRaw('count(*) > 1')->pluck('session_id')) . PHP_EOL;
+// Reemplazados cuyo borrado en S3 falló (la purga los reintenta)
+echo 'reemplazados sin borrar de S3: ' . DB::table('import_session_backups')->whereNotNull('superseded_at')->whereNull('deleted_at')->count() . PHP_EOL;
+// Snapshots vivos de completadas con filas no importadas SIN redactar (los corrige imports:redact-completed-snapshots)
+$reader = app(\App\Services\Imports\ImportSnapshotReader::class);
+foreach (DB::table('import_session_backups as b')->join('import_sessions as s', 's.id', '=', 'b.session_id')
+    ->where('s.status', 'completed')->where('b.kind', 'snapshot')->whereNull('b.superseded_at')->whereNull('b.deleted_at')
+    ->get(['b.id', 'b.session_id', 'b.path', 'b.format']) as $x) {
+    $sin = 0;
+    foreach ($reader->items($x->path, $x->format) as $row) { $sin += (($row['status'] ?? null) !== 'imported' && !($row['redacted'] ?? false)) ? 1 : 0; }
+    if ($sin > 0) { echo "sesión $x->session_id respaldo $x->id: $sin filas no importadas sin redactar" . PHP_EOL; } // solo conteos
+}
+```
+
+**Comandos de datos** (simulan por defecto; `--fix` aplica; los corre **el usuario**, nunca el agente; tras ellos
+repite las consultas):
+
+| Comando | Qué hace |
+|---|---|
+| `imports:backfill-backup-counts` | Recalcula `rows_count`/`imported_count` de los snapshots JSON antiguos (quedaron en 0), para que el visor ofrezca «Ver filas» |
+| `imports:delete-aborted-backups` | Borra archivo, respaldos y filas de las canceladas con el modelo anterior; salta (y avisa) las que importaron filas |
+| `imports:redact-completed-snapshots` | Reescribe el snapshot vivo de las `completed` sin RUT ni nombres en las filas no importadas |
+| `imports:purge-closed-items` | La purga diaria (`--days=30`, `--session=ID`); `--days=0` solo en `local`/`testing` |
+
 ### 5. Códigos SIGAD (solo lectura)
 
 ```php
@@ -137,12 +176,13 @@ códigos **sin cuenta**, que reaparecen en la consulta «sin cuenta».
 | `in_progress` con filas `ready` y 0 corridas | Se trabajó pero nunca se ejecutó | Ejecutar desde el portal; las demás filas se siguen trabajando después |
 | `in_progress` con corridas y filas `imported` | Ejecución parcial: quedan filas por corregir | Corregir lo pendiente y volver a ejecutar; no se pierde lo importado |
 | `processing` con `updated_at` de hace > 10 min | Worker caído | Abrir la sesión en el portal (o llamar `findSession`): vuelve sola a `in_progress`. Revisar `queue-worker` |
-| `paused` | Finalizada con filas por retomar (o pausada por la purga a los 30 días con importadas) | Normal: las filas siguen en la base. Reanudar desde el portal para trabajarlas; revisa `finalized_at` y `purged_imported_count` |
+| `paused` | Finalizada con filas por retomar (o pausada por la purga a los 30 días con importadas) | Normal: las filas siguen en la base. Reanudar desde el portal para trabajarlas (revalida las filas); revisa `finalized_at` y `purged_imported_count` |
+| `paused` con `review_due` (sin actividad > 180 días) | Nadie la retomó; «Por revisar» en el asistente. No se borra sola | Pedir a Soporte que decida: **Reanudar** o **Cerrar definitivamente** (solo con importadas; irreversible, descarta las filas no importadas) |
 | «No deja abrir otra sesión» (409 «ya tiene una sesión de importación») | Solo se admite una sesión no cancelada y un archivo por importación (por cuenta en el paso 7) | Retomar/reanudar la existente; `replace` no aplica si ya importó filas. Solo se cancela sin importadas |
 | El paso 7 sigue bloqueado (`PREREQUISITE_PENDING` / «Complete primero») | Un paso previo (1 a 6) nunca se finalizó (`in_progress` sin `finalized_at`) o no tiene sesión | Finalizar ese paso (basta que quede `paused`); un paso reanudado ya cuenta como resuelto |
 | Reanudar falla en el paso 7 | Hay otra sesión por cuenta abierta (`guardResume`) | Finalizar la otra antes de reanudar esta |
-| Varias `aborted` seguidas del mismo origen | Se reemplazó una sesión sin importadas o se canceló | Normal; queda su respaldo |
-| `in_progress` con `updated_at` cercano a 30 días | La purga nocturna la pausará si ya importó filas, o la abortará si no importó ninguna | Avisar a Soporte: retomarla (cualquier edición renueva la actividad), ejecutar lo listo o finalizar |
+| Varias `aborted` seguidas del mismo origen | Se reemplazó una sesión sin importadas o se canceló: `aborted` ya significa «sin archivo ni filas» | Normal; **no queda respaldo** (salvo una cancelada con el modelo anterior que importó filas: su respaldo se conserva). Si una `aborted` aún tiene respaldos vivos, `imports:delete-aborted-backups` |
+| `in_progress` con `updated_at` cercano a 30 días | La purga nocturna la pausará si ya importó filas, o la cancelará y borrará todo (`wipeSession`) si no importó ninguna | Avisar a Soporte: retomarla (cualquier edición renueva la actividad), ejecutar lo listo o finalizar |
 | `ready` > 0 pero Ejecutar rechazado | Falta requisito (maestra ausente, sin RUT o distinta del archivo) | Ver `requirements` y `account_check`; resolver en la barra de cuenta |
 
 ## Código → acción en el portal
@@ -178,12 +218,12 @@ Sirve para reconocer patrones, no como dato vigente: vuelve a consultar.
 | 9 | proveedores | `in_progress`, 1 corrida | 73 imported · 423 pending · 17 edited · 2 skipped | `RUT_REQUIRED` 440 |
 
 Lectura: en los roles, el cuello de botella es el RUT que SIGAD no exporta; en consignatarios, la sesión lleva
-semanas lista para ejecutar y, sin actividad en 30 días, la purga la abortará (sin importadas) o la pausará (con importadas).
+semanas lista para ejecutar y, sin actividad en 30 días, la purga la cancelará con todo su contenido (sin importadas) o la pausará (con importadas).
 
 ## Receta de certificación (purga de una sesión pausada)
 
 Para comprobar de punta a punta que la purga respalda antes de borrar. La corre **el usuario**, no el agente, en un
-ambiente que no sea producción (`--days=0` solo vale fuera de producción: allí el mínimo es 1 día):
+ambiente de `config('imports.zero_days_environments')` (`local`, `testing`): `--days=0` solo vale ahí y en cualquier otro el mínimo es 1 día:
 
 1. Finalizar la sesión desde el portal (queda `paused`; snapshot `finalized`).
 2. Simular la purga con `docker exec qdoora-api php artisan imports:purge-closed-items --session=ID --days=0`
