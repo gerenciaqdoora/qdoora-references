@@ -4,6 +4,8 @@ Todos los cambios notables de este proyecto serán documentados en este archivo.
 
 ---
 
+- [2026-12-08] docs(reglas): sesión de importación única y reanudable (reglas de backend y Soporte, decisión en MEMORY y retención de respaldos en PENDIENTE 31)
+
 - [2026-12-08] docs(reglas): la resolución de fila de la importación por cuenta es solo create_new (se retira use_existing y RESOLUTION_INVALID)
 
 - [2026-12-07] docs(reglas): códigos SIGAD por asociación auxiliar-cuenta (CodeNode, backfill, unicidad de fichas por tipo de documento, tipo forzado y resolución de fila), reglas de la verificación y del diálogo de fila en el Portal Soporte y gotcha 28 en la memoria del proyecto

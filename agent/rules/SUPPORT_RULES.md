@@ -207,6 +207,14 @@ Diseño: `docs/designs/2026-12-07-codigos-sigad-por-asociacion-y-tipo-auxiliar.m
 - **El diálogo de la fila marca el desajuste de tipo y deja resolverlo:** cada candidato muestra su tipo en texto (Con RUT / Concepto) y, si no encaja con la cuenta, la razón; el botón de uso aparece solo si `fits_account`. «Crear ficha nueva» envía `resolution`; el error se mantiene visible hasta que se resuelve. Guardar sin `resolution` la elimina (el servidor solo conserva la que llega en el mismo guardado).
 - **Un solo aviso de éxito por operación** (lo emite el componente padre, no el servicio de API) y el estado nunca se comunica solo con color.
 
+### Importaciones — sesión finalizada, historial y primera ejecución (dic-2026)
+- La pantalla común tiene la etapa `paused`: aviso con las filas por retomar y **Reanudar** (`resumePaused()`). Si existe una sesión vigente NO se ofrece la carga de un archivo.
+- **Finalizar** confirma con el desglose de lo que queda por retomar (`finalizeRemainingText`); ya no exige cero filas abiertas.
+- **Primera ejecución** (`first_execution`): el diálogo avisa que la sesión queda definitiva y que, al importar la primera fila, ya no se puede cancelar.
+- **Cancelar** solo se muestra con `can_cancel`.
+- El historial (`app-import-history`) lee los respaldos de S3, no `import_items`. Los datos de la sesión se refrescan con `api.session(id)`, no con `activeSession`.
+- Paso por cuenta: el asistente enlaza cada cuenta con filas por retomar a `?session=ID`, y el resolver abre esa sesión.
+
 ---
 
 ## 🛑 HARD REJECT — Portal Soporte

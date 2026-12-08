@@ -1018,6 +1018,10 @@ Cada sesión de importación de consignatarios deja un respaldo permanente en `c
 
 **Alcance ampliado (2026-11-11).** Lo mismo ocurre con las importaciones de proveedores (`imports/suppliers/`), empleados (`imports/employees/`, RUT y nombres de trabajadores) y emisores de honorarios (`imports/issuers/`, RUT y nombres de prestadores): los tres orígenes comparten el prefijo `imports/` y el mismo respaldo permanente sin expiración. La decisión de plazo debe cubrirlos a todos.
 
+**Alcance ampliado (2026-12-08).** Con la sesión reanudable, cada finalización y cada purga escribe un `session-<fecha>-<n>.json` completo (también con las filas pendientes), y el original y los snapshots se listan en `import_session_backups`. Antes había uno por sesión; ahora hay varios, todos sin plazo de expiración. Además, las filas sin ejecutar de una sesión pausada se conservan en `import_items` mientras la carga siga pendiente, sin tope de tiempo (decisión de negocio: no perder lo pendiente). El visor «Historial» del portal expone esos datos solo a administradores de Soporte y deja registro de cada consulta.
+
+**Definir (adicional).** (a) Finalidad y plazo máximo de las filas sin ejecutar de una sesión pausada. (b) Expiración de los snapshots, que ahora son varios por sesión. (c) Los respaldos anteriores a la migración `2026_12_08_110000` quedan con 0 importadas en la tabla y no muestran «Ver filas» en el visor (se pueden descargar).
+
 **Definir.**
 1. Finalidad declarada del respaldo (auditoría y trazabilidad de la carga) y su base de licitud.
 2. Plazo de conservación (p. ej. alineado al plazo que la agencia debe conservar su archivo de despachos) y qué pasa al vencer: eliminación o anonimización.

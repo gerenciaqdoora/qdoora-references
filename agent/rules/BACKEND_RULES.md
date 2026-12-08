@@ -645,6 +645,15 @@ Diseño: `docs/designs/2026-12-07-importacion-desembolsos-por-pagar.md`.
 - **Origen nuevo de importación ⇒ cuatro cambios juntos:** migración que recrea `origin_enum` con la lista COMPLETA vigente (parte de la última migración, no de la `BASE` original), `SUPPORT_ORIGINS` de `PurgeClosedImportItemsCommand`, `ImportWizardService::STEPS` (orden, `depends_on`) y `AccountScenario::OWN_IMPORT_STEPS` si el rol tiene paso propio.
 - **Un FormRequest compartido (`UpdateRoleImportItemRequest`) solo se amplía con campos opcionales**, y se corre la regresión de TODOS los roles (`--filter='Disbursement|AccountAuxiliary|IssuerImport|SupplierImport|EmployeeImport|ConsigneeImport|ImportWizard'`).
 
+### Sesión de importación única y reanudable (dic-2026)
+- TODO origen de Soporte tiene a lo más **una sesión no cancelada por empresa** (en `accountAuxiliaryImport`, por cuenta destino) y **un solo archivo**. `openSession` lo exige bajo el advisory lock; NUNCA lo repliques en el controlador.
+- **Finalizar es una pausa:** deja la sesión `paused` y NUNCA borra filas. Solo pasa a `completed` si todo está importado. `finalized_at` no se borra al reanudar.
+- **Cancelar solo sin filas importadas** (`hasImports`, que incluye `purged_imported_count`).
+- Un paso finalizado, incluso reanudado, **cumple el requisito previo** de los pasos que dependen de él (`ImportWizardService::rawStatus`). Solo cuenta la sesión vigente (la última no cancelada).
+- El paso por cuenta mantiene **a lo más una sesión abierta por empresa**, porque `buildContext()` usa `activeSession`; `guardResume` lo exige al reanudar.
+- **Purga (`imports:purge-closed-items`):** una sesión abierta con importadas pasa a `paused`, nunca a `aborted`. Una `paused` pierde solo las filas `imported`, y solo después de escribir su snapshot en S3 (si S3 falla no se borra nada). Se conservan las importadas cuyo `group_key` tenga hermanas sin importar. `--session` y `--days=0` solo fuera de producción.
+- Los respaldos son versionados (`import_session_backups`): NUNCA se sobrescribe un `session-*.json`. `counts()` suma `purged_imported_count`. El visor del historial valida `backup_id` contra sesión y empresa y no registra contenido de filas.
+
 ### Códigos SIGAD por asociación auxiliar-cuenta (dic-2026)
 Diseño: `docs/designs/2026-12-07-codigos-sigad-por-asociacion-y-tipo-auxiliar.md` · plan: `docs/implementations/2026-12-07-codigos-sigad-por-asociacion-y-tipo-auxiliar.md`. El código SIGAD solo sirve para resolver al auxiliar al importar los libros de SIGAD (ventas, compras, boletas, comprobantes): cada línea trae cuenta + código.
 - **TODO código externo de un auxiliar se escribe contra una cuenta mayor** (`App\Support\Imports\CodeNode`: `node_type` cuenta|subcuenta + `node_id`) con `ThirdCompanyExternalCodeService::assign(..., ?CodeNode $node)`. Es único por (empresa, origen, cuenta) y un auxiliar tiene como máximo un código por cuenta (N códigos en N cuentas). NUNCA lo resuelvas por `type`: usa `resolve($companyId, $origin, $node, $code)`.
