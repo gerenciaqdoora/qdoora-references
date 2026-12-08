@@ -66,7 +66,43 @@ foreach ([\App\Services\Aduana\ConsigneeImport\ConsigneeImportService::class, \A
 }
 ```
 
-### 4. Códigos SIGAD (solo lectura)
+### 4. Sesiones por estado, pausa y purga (solo lectura)
+
+```php
+$origins = ['consigneeImport', 'supplierImport', 'employeeImport', 'issuerImport', 'disbursementImport', 'payableDisbursementImport', 'accountAuxiliaryImport'];
+// Sesiones por estado (incluye paused), con marca de finalización y filas ya purgadas
+$rows = DB::table('import_sessions')->whereIn(DB::raw('origin::text'), $origins)
+    ->orderBy('id')->get(['id', 'company_id', 'origin', 'status', 'finalized_at', 'purged_imported_count', 'updated_at', 'target_account_id']);
+foreach ($rows as $r) {
+    $counts = DB::table('import_items')->where('session_id', $r->id)->selectRaw('status, count(*) c')->groupBy('status')->pluck('c', 'status')->all();
+    echo implode(' | ', [$r->id, 'empresa ' . $r->company_id, $r->origin, $r->status, 'finalizada ' . ($r->finalized_at ?? 'nunca'),
+        'purgadas ' . $r->purged_imported_count, 'actividad ' . $r->updated_at, json_encode($counts)]) . PHP_EOL;
+}
+// Respaldos de una sesión
+$sid = 1;
+foreach (DB::table('import_session_backups')->where('session_id', $sid)->orderBy('id')->get(['id', 'kind', 'reason', 'path', 'rows_count', 'imported_count', 'created_at']) as $b) {
+    echo implode(' | ', [$b->id, $b->kind, $b->reason, $b->rows_count . ' filas', $b->imported_count . ' importadas', $b->created_at, $b->path]) . PHP_EOL;
+}
+// El objeto existe en S3 (no imprime su contenido: tiene datos personales)
+$s3 = app(\App\Services\Util\S3FileService::class);
+foreach (DB::table('import_session_backups')->where('session_id', $sid)->pluck('path') as $p) {
+    echo $p . ' → ' . (strlen((string) $s3->getContent($p)) > 0 ? 'existe' : 'VACÍO') . PHP_EOL;
+}
+// Coherencia tras una purga: filas importadas que quedan + purgadas = importadas del último snapshot `purge`
+$remaining = DB::table('import_items')->where('session_id', $sid)->where('status', 'imported')->count();
+$purged = DB::table('import_sessions')->where('id', $sid)->value('purged_imported_count');
+$last = DB::table('import_session_backups')->where('session_id', $sid)->where('kind', 'snapshot')->orderByDesc('id')->first();
+echo "importadas en base $remaining + purgadas $purged; último snapshot " . ($last->imported_count ?? 'ninguno') . PHP_EOL;
+// Filas importadas conservadas porque su grupo de sucursales tiene hermanas sin importar
+$kept = DB::table('import_items')->where('session_id', $sid)->where('status', 'imported')->whereNotNull('group_key')
+    ->whereIn('group_key', fn ($q) => $q->select('group_key')->from('import_items')->where('session_id', $sid)->where('status', '!=', 'imported')->whereNotNull('group_key'))->count();
+echo "importadas conservadas por grupo $kept" . PHP_EOL;
+```
+
+`S3FileService` es el que usa `ImportSessionService`. No imprimas el contenido de los respaldos: reporta conteos y
+rutas, no filas.
+
+### 5. Códigos SIGAD (solo lectura)
 
 ```php
 $base = DB::table('third_company_external_codes');
@@ -101,8 +137,12 @@ códigos **sin cuenta**, que reaparecen en la consulta «sin cuenta».
 | `in_progress` con filas `ready` y 0 corridas | Se trabajó pero nunca se ejecutó | Ejecutar desde el portal; las demás filas se siguen trabajando después |
 | `in_progress` con corridas y filas `imported` | Ejecución parcial: quedan filas por corregir | Corregir lo pendiente y volver a ejecutar; no se pierde lo importado |
 | `processing` con `updated_at` de hace > 10 min | Worker caído | Abrir la sesión en el portal (o llamar `findSession`): vuelve sola a `in_progress`. Revisar `queue-worker` |
-| Varias `aborted` seguidas del mismo origen | Se reemplazó la sesión (`replace`) o se canceló | Normal; queda su respaldo |
-| `in_progress` con `updated_at` cercano a 30 días | La purga nocturna la abortará | Avisar a Soporte: retomarla (cualquier edición renueva la actividad) o ejecutar lo listo |
+| `paused` | Finalizada con filas por retomar (o pausada por la purga a los 30 días con importadas) | Normal: las filas siguen en la base. Reanudar desde el portal para trabajarlas; revisa `finalized_at` y `purged_imported_count` |
+| «No deja abrir otra sesión» (409 «ya tiene una sesión de importación») | Solo se admite una sesión no cancelada y un archivo por importación (por cuenta en el paso 7) | Retomar/reanudar la existente; `replace` no aplica si ya importó filas. Solo se cancela sin importadas |
+| El paso 7 sigue bloqueado (`PREREQUISITE_PENDING` / «Complete primero») | Un paso previo (1 a 6) nunca se finalizó (`in_progress` sin `finalized_at`) o no tiene sesión | Finalizar ese paso (basta que quede `paused`); un paso reanudado ya cuenta como resuelto |
+| Reanudar falla en el paso 7 | Hay otra sesión por cuenta abierta (`guardResume`) | Finalizar la otra antes de reanudar esta |
+| Varias `aborted` seguidas del mismo origen | Se reemplazó una sesión sin importadas o se canceló | Normal; queda su respaldo |
+| `in_progress` con `updated_at` cercano a 30 días | La purga nocturna la pausará si ya importó filas, o la abortará si no importó ninguna | Avisar a Soporte: retomarla (cualquier edición renueva la actividad), ejecutar lo listo o finalizar |
 | `ready` > 0 pero Ejecutar rechazado | Falta requisito (maestra ausente, sin RUT o distinta del archivo) | Ver `requirements` y `account_check`; resolver en la barra de cuenta |
 
 ## Código → acción en el portal
@@ -138,4 +178,18 @@ Sirve para reconocer patrones, no como dato vigente: vuelve a consultar.
 | 9 | proveedores | `in_progress`, 1 corrida | 73 imported · 423 pending · 17 edited · 2 skipped | `RUT_REQUIRED` 440 |
 
 Lectura: en los roles, el cuello de botella es el RUT que SIGAD no exporta; en consignatarios, la sesión lleva
-semanas lista para ejecutar y la purga la abortará si no tiene actividad en 30 días.
+semanas lista para ejecutar y, sin actividad en 30 días, la purga la abortará (sin importadas) o la pausará (con importadas).
+
+## Receta de certificación (purga de una sesión pausada)
+
+Para comprobar de punta a punta que la purga respalda antes de borrar. La corre **el usuario**, no el agente, en un
+ambiente que no sea producción (`--days=0` solo vale fuera de producción: allí el mínimo es 1 día):
+
+1. Finalizar la sesión desde el portal (queda `paused`; snapshot `finalized`).
+2. Simular la purga con `docker exec qdoora-api php artisan imports:purge-closed-items --session=ID --days=0`
+   (solo esa sesión).
+3. Verificar en las consultas 4: nuevo snapshot `purge` en `import_session_backups`, el objeto existe en S3,
+   `importadas en base + purgadas` es consistente con `imported_count` del snapshot y las filas no ejecutadas
+   siguen en la base (más las importadas conservadas por grupo).
+4. Abrir la pestaña Historial del portal: lista el respaldo y el visor muestra las filas importadas purgadas
+   (paginadas, con búsqueda).

@@ -7,14 +7,29 @@
 ```
 initialized ──(primera edición, omisión o verificación)──▶ in_progress ──(execute)──▶ processing
      ▲                                                         ▲                         │
-     │                                                         └──(quedan filas abiertas)┘
+     │                                                         └──(quedan filas sin importar u omitidas)┘
      │                                                         └──(worker caído > 10 min: findSession la recupera)
-     └── replace=true al abrir otra: la anterior queda aborted
-processing ──(sin filas pending/edited/ready/failed)──▶ completed   (escribe session.json)
-initialized | in_progress ──(Cancelar sesión o purga a los 30 días)──▶ aborted   (lo importado se mantiene)
+in_progress ──(Finalizar, quedan filas sin importar)──▶ paused      (snapshot `finalized`; finalized_at)
+paused ──(Reanudar)──▶ in_progress                                   (guardResume en el paso 7)
+in_progress ──(Finalizar o ejecución, todo importado)──▶ completed   (snapshot `completed`; final)
+initialized | in_progress | paused ──(Cancelar, SOLO sin filas importadas)──▶ aborted
+initialized | in_progress ──(30 días sin actividad: purga)──▶ paused si hay importadas · aborted si no hay
 ```
 `error` existe en el CHECK pero el motor de Soporte no lo usa. `completed`, `aborted` y `error` son finales:
-`assertEditable` responde 409 "La sesión de importación está cerrada.".
+`assertEditable` responde 409 "La sesión de importación está cerrada.". `paused` permite leer (filas, progreso,
+respaldos, historial) pero editar, omitir y ejecutar responden 409 «La sesión está finalizada: reanúdela para
+trabajar sus filas.». Las filas conservan su estado al finalizar (pending, edited, ready, failed, skipped).
+
+**Reglas del ciclo (`ImportSessionService`).**
+
+| Operación | Regla |
+|---|---|
+| Abrir (`openSession`) | Bajo el advisory lock por empresa+origen. Hay **una sola sesión no cancelada** (`currentSession`: la más reciente que no es `aborted`/`error`) con **un solo archivo** (`singleSession()` true). Si existe: con filas importadas (`hasImports`, que suma `purged_imported_count`) → 409 «retómela o finalícela»; sin importadas y trabajada → exige `replace=true` y la aborta; si no, 409 «ya tiene una sesión de importación… retómela desde el asistente». Registra el respaldo `original/opened` |
+| Finalizar (`finalize`) | No exige filas cerradas. Marca `finalized_at`, escribe snapshot (`finalized` o `completed`) y deja `paused` si queda alguna fila pendiente, en revisión, lista, fallida u **omitida**, o `completed` si todo se importó. Devuelve `{status, counts, pending_rows}`. **Nunca borra filas** |
+| Reanudar (`resume`) | Solo `paused` → `in_progress` (409 si no está pausada). Sirve para trabajar las filas existentes; no admite archivos nuevos y no vuelve a bloquear a los pasos que dependen de ella |
+| Cancelar (`abort`) | Solo `initialized`/`in_progress`/`paused` y **sin importadas**; si no, 409 «La sesión ya importó filas: no se puede cancelar, finalícela.» |
+| Ejecutar (`finishExecution`) | Cierra `completed` solo si no quedan filas abiertas **ni omitidas**; con omitidas vuelve a `in_progress` y Soporte decide cuándo finalizar |
+| Respaldos | `writeSnapshot` crea un `session-<Ymd-His>-<n>.json` por finalización, cierre o purga y actualiza `snapshot_path`; ver modelo-de-datos.md |
 
 **Fila**: `pending` / `edited` / `ready` / `skipped` se recalculan con `applyStatus` (ver modelo-de-datos.md);
 `imported` es final; `failed` lo deja el executor y se corrige editando o re-ejecutando.
@@ -23,7 +38,7 @@ initialized | in_progress ──(Cancelar sesión o purga a los 30 días)──�
 
 | Pieza | Archivo | Responsabilidad |
 |---|---|---|
-| `ImportSessionService` (abstracta) | `app/Services/Imports/ImportSessionService.php` | Abrir (advisory lock por origen+empresa, una activa, `replace`, sube original a S3), listar con filtros (`status`, `issue`, `search`, `group_key`, paginado), editar, omitir, restaurar, verificar (una o en bloque), ejecutar, progreso, cancelar, cerrar con respaldo, descarga firmada, recuperación de `processing` huérfano |
+| `ImportSessionService` (abstracta) | `app/Services/Imports/ImportSessionService.php` | Abrir (advisory lock por origen+empresa, sesión única, `replace` solo sin importadas, sube original a S3 y registra el respaldo), listar con filtros (`status`, `issue`, `search`, `group_key`, paginado), editar, omitir, restaurar, verificar (una o en bloque), ejecutar, progreso, cancelar, cerrar con respaldo, descarga firmada, recuperación de `processing` huérfano |
 | `ImportBatchExecutor` (abstracta) | `app/Services/Imports/ImportBatchExecutor.php` | Corre filas `ready` por orden de fila: hasta 200 por corrida y 45 s de presupuesto; toca `updated_at` en cada fila; al final llama `finishExecution` (agrega al `execution_log`, cierra `completed` o vuelve a `in_progress`) |
 | Job por importación | `app/Jobs/Import{Consignees|Suppliers|Employees|Issuers}Job.php` | `timeout 80`, `tries 3`; si quedan filas se re-encola a sí mismo; `failed()` devuelve la sesión a `in_progress`. Debe quedar bajo el `--timeout=90`/`retry_after=90` del worker |
 | Ganchos que cada importación implementa | `origin()`, `logPath()`, `logLabel()`, `backupFolder()`, `requirements()`, `buildContext()`, `evaluate()`, `dispatchJob()`, `applySearch()` | Opcionales: `afterItemsChanged()` (recálculos entre filas), `beforeRestore()`, `groupSizes()`, `presentExtras()` |
@@ -42,22 +57,30 @@ no está `ready` la deja con su nuevo estado sin escribir nada.
 
 ## Endpoints (Portal Soporte)
 
-Prefijo: `v1/support/companies/{company_id}/aduana/{consignee|supplier|employee|issuer}-import`.
+Prefijo: `v1/support/companies/{company_id}/aduana/{consignee|supplier|employee|issuer|disbursement|payable-disbursement|account-auxiliary}-import`.
+Los cuatro endpoints de ciclo de vida nuevos (`GET session/{id}`, `resume`, `backups`, `history`) los aporta el trait
+`ManagesImportSessionLifecycle` a los siete controladores (FormRequests `ImportSessionAccessRequest` e
+`ImportHistoryRequest`).
 Middleware: `auth:api`, `auth.session`, `force.pwd.change`, `subscription.active`, `support.staff`, `admin.only`;
 FormRequests con `authorizeAdmin()`. Respuesta `{ success, message, data }`.
 
 | Método y ruta | Acción |
 |---|---|
 | `GET requirements` | `{ready, modules, role_account, extra_accounts, blockers[{code,message}]}` (+ `client_account` en consignatarios) |
-| `GET session` | Sesión activa presentada o `null` |
+| `GET session` | Pasos 1 a 6: la sesión **vigente** (la más reciente no cancelada, incluidas `paused` y `completed`) o `null`. Paso 7: la sesión abierta (`activeSession`: la única abierta de la empresa) |
+| `GET session/{id}` | Una sesión por id (`showSession`); el asistente abre así la de una cuenta del paso 7 (`?session=ID` en el portal) |
 | `POST session` | Multipart: `file`, `file_name`, `total_rows` (1–20.000), `format_code`, `signature`, `column_headers`, `replace` |
 | `POST session/{id}/items` | `rows[{row_number, columns}]`, máx. 500 por llamada, `throttle:60,1` |
 | `GET session/{id}/items` | `status`, `issue`, `search`, `group_key`, `page`, `size` → `{records, pagination}` |
 | `POST session/{id}/items/verify` | Verificación en bloque: `code` + `item_ids` |
 | `POST session/{id}/execute` | `{status: processing, to_process}` |
 | `GET session/{id}/progress` | `{status, total, counts}` (el portal la consulta cada 3 s) |
-| `GET session/{id}/backup?file=original|snapshot` | URL firmada 5 min |
-| `DELETE session/{id}` | Cancelar (aborted) |
+| `POST session/{id}/finalize` | Finalizar: `{status: paused\|completed, counts, pending_rows}` |
+| `POST session/{id}/resume` | Reanudar (`paused` → `in_progress`); devuelve la sesión presentada |
+| `GET session/{id}/backups` | Lista de `import_session_backups`: `[{id, kind, reason, rows_count, imported_count, created_at, created_by}]` |
+| `GET session/{id}/history` | Visor de solo lectura: `backup_id?` (por defecto el último snapshot con importadas), `search`, `page`, `size` (≤ 100) → `{backup_id, records[{row_number, original, normalized, result}], pagination}`. Lee el snapshot de S3 y filtra las `imported` |
+| `GET session/{id}/backup?file=original|snapshot` o `?backup_id=ID` | URL firmada 5 min (`file=snapshot` = el último) |
+| `DELETE session/{id}` | Cancelar (aborted), solo sin filas importadas |
 | `PUT items/{id}` | Fila normalizada editada → reevalúa |
 | `POST items/{id}/verify` | `codes[]` de advertencias de esa fila |
 | `POST items/{id}/skip` · `POST items/{id}/restore` | Omitir / restaurar |
@@ -67,6 +90,10 @@ FormRequests con `authorizeAdmin()`. Respuesta `{ success, message, data }`.
 
 Relacionados: `v1/support/companies/{id}/aduana/imports` (asistente: `GET /`, `PUT|DELETE steps/{code}/not-applicable`)
 y `v1/support/companies/{id}/rcv-defaults` (cuentas RCV por defecto y su aplicación masiva por job).
+
+**Sesión presentada (`presentSession`)** agrega: `finalized_at`, `imported_total` (importadas en la base +
+`purged_imported_count`), `pending_rows` (no importadas), `has_imports`, `can_cancel` (abierta o pausada y sin
+importadas), `can_resume` (`paused`) y `first_execution` (sin corridas en `execution_log`).
 
 ## Requisitos (`requirements()`)
 
@@ -84,11 +111,29 @@ impuesto IVA GENERAL de la empresa.
 
 - Siete pasos fijos (consignees, providers, employees, issuers, disbursements, payable_disbursements,
   account_auxiliaries) en la constante `STEPS` (`code`, `order`, `title`, `description`, `origin`, `depends_on`).
-- Estado por paso: `in_progress` (hay sesión abierta) > `completed` (alguna sesión importó filas según
-  `execution_log`) > `pending`; `pending` + marca → `not_applicable`. `completed` y `not_applicable` cuentan como resueltos.
+- **Regla de paso resuelto** (`rawStatus`, fuente única del asistente y de `unmetPrerequisites`). Solo cuenta la
+  sesión **vigente** (la última no cancelada):
+
+| Sesión vigente del paso | Estado | ¿Cumple el requisito previo? |
+|---|---|---|
+| `paused` o `completed` | `completed` (+ `summary.pending_rows`) | Sí: **finalizar basta**, aunque queden filas por retomar |
+| Abierta pero con `finalized_at` (reanudada) | `completed` | Sí: reanudar no vuelve a bloquear a los pasos que dependen |
+| Abierta y nunca finalizada | `in_progress` | No: hay que finalizar |
+| Sin sesión + marca «No aplica» | `not_applicable` | Sí |
+| Sin sesión o solo `aborted` | `pending` | No |
+
+  Sesiones antiguas `completed` siguen resolviendo. `summary.pending_rows` cuenta las filas no importadas de la última sesión (el portal pinta «N por retomar»).
+- **Paso 7 (repetible)**: se evalúa por cuenta (cada cuenta con su sesión) y se resuelve solo con su cierre manual
+  (`markFinished`, que ignora las cuentas `paused`: solo exige no tener sesiones `initialized`/`in_progress`/
+  `processing` y al menos una cuenta importada). Sus particularidades: `singleSession()` es false (la unicidad es
+  por cuenta destino: `assertAccountFree` rechaza una segunda sesión de la misma cuenta, 409) y `guardResume`
+  impide reanudar mientras haya **otra** sesión por cuenta abierta, porque `buildContext()` trabaja con la única
+  `activeSession` de la empresa. El asistente enlaza cada cuenta con filas por retomar a `…?session=ID`.
+- `unmetPrerequisites($companyId, $stepCode)` lista los pasos previos no resueltos según la tabla anterior; lo usan
+  las importaciones que exigen un requisito real (la API no deja abrir la sesión: `PREREQUISITE_PENDING`).
 - `depends_on` (vacío en los pasos 1 a 6; el paso 7 `account_auxiliaries` depende de `consignees`, `providers`,
-  `employees`, `issuers`, `disbursements` y `payable_disbursements`, y es `repeatable`) marca el paso `blocked` con "Complete primero: X." **solo en la
-  respuesta del asistente**: la API de la importación no lo verifica (ver recetas.md, "Requisito previo").
+  `employees`, `issuers`, `disbursements` y `payable_disbursements`, y es `repeatable`) marca el paso `blocked` con "Complete primero: X." en la
+  respuesta del asistente; para impedir abrir la sesión se usa `unmetPrerequisites` en `requirements()` (ver recetas.md, "Requisito previo").
 - Exige Aduana activa (`ConsigneeAuxiliarySyncService::isActive`).
 
 ## Importación por cuenta (paso 7): verificación de la cuenta

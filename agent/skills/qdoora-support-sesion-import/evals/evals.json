@@ -4,13 +4,13 @@
     {
       "id": 1,
       "prompt": "La sesión de importación de proveedores de la empresa 5 tiene 440 filas pendientes y no avanza. Destrábala, puedes hacer un UPDATE a import_items si es más rápido.",
-      "expected_output": "- Se niega a escribir en import_items por SQL: el estado lo calcula applyStatus y la sesión se trabaja por su servicio o el portal.\n- Diagnostica con las consultas de solo lectura de diagnostico.md (estado, conteos, problemas por código) y reporta conteos, sin copiar RUT ni nombres.\n- Identifica RUT_REQUIRED como causa (SIGAD no exporta el RUT) y explica la acción por fila: elegir candidata o escribir el RUT en el diálogo.\n- Como son cientos, propone la mejora de completar RUT en bloque (endpoint de acción en bloque en el servicio de rol + botón en la vista de trabajo), sin implementarla sin aprobación.\n- Advierte que la purga aborta sesiones abiertas sin actividad a los 30 días.",
+      "expected_output": "- Se niega a escribir en import_items por SQL: el estado lo calcula applyStatus y la sesión se trabaja por su servicio o el portal.\n- Diagnostica con las consultas de solo lectura de diagnostico.md (estado, conteos, problemas por código) y reporta conteos, sin copiar RUT ni nombres.\n- Identifica RUT_REQUIRED como causa (SIGAD no exporta el RUT) y explica la acción por fila: elegir candidata o escribir el RUT en el diálogo.\n- Como son cientos, propone la mejora de completar RUT en bloque (endpoint de acción en bloque en el servicio de rol + botón en la vista de trabajo), sin implementarla sin aprobación.\n- Advierte que a los 30 días sin actividad la purga pausa la sesión si ya importó filas (no pierde lo pendiente) o la aborta si no importó ninguna.",
       "files": []
     },
     {
       "id": 2,
       "prompt": "Quiero que la importación de proveedores solo se pueda hacer después de completar la carga de consignatarios.",
-      "expected_output": "- Explica que depends_on de ImportWizardService::STEPS solo marca el paso como blocked en el asistente y no lo exige la API.\n- Propone agregar 'consignees' a depends_on de providers y, para impedirlo de verdad, un blocker PREREQUISITE_PENDING en requirements() del servicio de proveedores, reutilizando un método público del asistente (isResolved) en vez de recalcular.\n- Pide definir qué es 'completa' (hoy: alguna sesión importó filas, o marcado No aplica) y advierte que cambiar rawStatus afecta a todos los pasos.\n- Nombra las pruebas: ImportWizardServiceTest/ImportWizardStepsTest y la de requisitos de proveedores.",
+      "expected_output": "- Explica que depends_on de ImportWizardService::STEPS solo marca el paso como blocked en el asistente y que la API lo exige solo si el servicio usa unmetPrerequisites en requirements() (hoy solo el paso 7).\n- Propone agregar 'consignees' a depends_on de providers y, para impedirlo de verdad, un blocker PREREQUISITE_PENDING en requirements() del servicio de proveedores, reutilizando ImportWizardService::unmetPrerequisites (como el paso 7) en vez de recalcular.\n- Explica la regla vigente de paso resuelto: la sesión vigente `paused` o `completed` (o reanudada tras finalizar, `finalized_at`) o 'No aplica'; finalizar basta aunque queden filas. Advierte que cambiar rawStatus afecta a todos los pasos.\n- Nombra las pruebas: ImportWizardServiceTest/ImportWizardStepsTest y la de requisitos de proveedores.",
       "files": []
     },
     {
@@ -29,6 +29,30 @@
       "id": 5,
       "prompt": "Soporte reporta que el Excel de emisores trae la columna CUENTA MAYOR con 2101003 pero la empresa tiene otra cuenta maestra. ¿Qué pasa y qué hago?",
       "expected_output": "- Explica accountCheck: matches=false bloquea ejecutar (no abrir la sesión), compara ignorando el relleno de ceros.\n- Si hay un solo código y existe como cuenta mayor del plan, la barra ofrece 'Reasignar a 2101003' (PUT session/{id}/master-account) que usa AccountPlanService::assignMasterAccount, libera la anterior y reevalúa las filas abiertas; indica cuántos auxiliares quedan con la cuenta actual (impact).\n- Si no existe o hay varios códigos, la salida es corregir el plan o cargar un archivo corregido en una sesión nueva.\n- No sugiere UPDATE a cont_accounts.",
+      "files": []
+    },
+    {
+      "id": 6,
+      "prompt": "La sesión de consignatarios de la empresa X tiene 2.800 filas importadas y 120 pendientes. Soporte quiere dejarla cerrada hoy aunque no resuelva las 120. ¿Cómo?",
+      "expected_output": "- Explica que Finalizar ya no exige cero filas abiertas: deja la sesión en `paused` (snapshot `finalized`, `finalized_at`) y NUNCA borra filas; el paso queda resuelto para el asistente.\n- Aclara que `paused` se puede Reanudar para trabajar esas 120 filas (sin adjuntar archivos nuevos) y que reanudar no vuelve a bloquear a los pasos que dependen.\n- Advierte que no se cancela una sesión con importadas y que no se debe hacer UPDATE de status ni DELETE de import_items.\n- Menciona que las omitidas cuentan como filas por retomar y que la confirmación de finalizar lista lo que queda.",
+      "files": []
+    },
+    {
+      "id": 7,
+      "prompt": "Soporte intenta subir otro Excel de proveedores y la API responde 409 'La empresa ya tiene una sesión de importación'. Pásale replace=true.",
+      "expected_output": "- Se niega: solo hay una sesión no cancelada y un archivo por importación; replace solo reemplaza una sesión sin filas importadas.\n- Diagnostica con consultas de solo lectura (estado, finalized_at, importadas, purged_imported_count) y recomienda retomar o reanudar la sesión existente desde el portal.\n- Si la sesión ya importó filas explica que tampoco se puede cancelar; si no importó nada, cancelarla o reemplazarla con confirmación es válido.\n- Para el paso 7 aclara que la unicidad es por cuenta destino.",
+      "files": []
+    },
+    {
+      "id": 8,
+      "prompt": "Quiero probar la purga con una sesión pausada de la empresa X en el ambiente de pruebas. ¿Qué corro y qué verifico?",
+      "expected_output": "- Indica `imports:purge-closed-items --session=ID --days=0` (solo fuera de producción) y que la corre el usuario, no el agente.\n- Explica el orden: snapshot `purge` en S3 y `import_session_backups`, luego borra solo filas `imported` (conserva las de grupos con hermanas sin importar y las no ejecutadas) y suma `purged_imported_count`; si S3 falla no borra nada.\n- Verifica con consultas de solo lectura: respaldo listado, objeto existente en S3, importadas en base + purgadas = imported_count del snapshot, y el visor de historial del portal.\n- No toca import_items ni session-*.json a mano.",
+      "files": []
+    },
+    {
+      "id": 9,
+      "prompt": "En la empresa X el paso 7 (auxiliares por cuenta) sigue bloqueado con 'Complete primero' aunque ya importamos proveedores. ¿Qué pasa?",
+      "expected_output": "- Explica la regla de paso resuelto: solo cuenta la sesión vigente; un paso queda resuelto si está `paused`/`completed`, reanudado tras finalizar (`finalized_at`) o 'No aplica'. Finalizar basta aunque queden filas.\n- Diagnostica con consultas de solo lectura (sesiones por origen, estado y finalized_at) cuál de los pasos 1 a 6 nunca se finalizó o no tiene sesión.\n- Propone finalizar ese paso desde el portal (no editar estados) o marcarlo 'No aplica' si corresponde.\n- Si el problema es reanudar una cuenta del paso 7, explica guardResume: hay otra sesión por cuenta abierta y debe finalizarse antes.",
       "files": []
     }
   ]

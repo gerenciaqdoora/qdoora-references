@@ -22,15 +22,15 @@ El asistente ya modela dependencias, pero **solo para mostrar**:
 
 1. En `ImportWizardService::STEPS`, agrega el código del paso previo a `depends_on` del paso que depende
    (`'depends_on' => ['consignees']`). El paso queda `blocked` con "Complete primero: Consignatarios." hasta que
-   el previo esté `completed` (alguna sesión importó filas) o `not_applicable`.
+   el previo esté resuelto según la **regla de paso resuelto** (ver ciclo-de-vida.md): su sesión vigente está
+   `paused` o `completed` (finalizar basta, aunque se reanude después), o está `not_applicable`.
 2. Si además debe **impedir** abrir o ejecutar la importación, agrégalo como blocker en `requirements()` de la
    importación dependiente (código `PREREQUISITE_PENDING`, mensaje "Complete primero la importación de
-   consignatarios."). Para no duplicar la regla, expón en `ImportWizardService` un método público que diga si un
-   paso está resuelto (`isResolved($companyId, $code)`) y úsalo desde el servicio dependiente; no recalcules el
-   estado con consultas propias.
-3. Decide qué significa "completa": hoy `completed` = alguna sesión importó al menos una fila. Si el negocio exige
-   "sin filas pendientes" o "sesión cerrada `completed`", cambia `rawStatus()` con prueba, sabiendo que afecta a
-   todos los pasos.
+   consignatarios."). Para no duplicar la regla, usa `ImportWizardService::unmetPrerequisites($companyId, $stepCode)` desde `requirements()` del
+   servicio dependiente (como hace el paso 7); no recalcules el estado con consultas propias.
+3. «Completa» hoy es **finalizada**: la sesión vigente `paused`/`completed` (o reanudada tras finalizar, por
+   `finalized_at`), no «todas las filas importadas». Si el negocio exige otra cosa, cambia `rawStatus()` con prueba,
+   sabiendo que es la fuente única del asistente y de `unmetPrerequisites` y afecta a todos los pasos.
 4. Pruebas: `ImportWizardServiceTest`/`ImportWizardStepsTest` (estado bloqueado y desbloqueado, marca "No aplica"
    como resuelto) y la prueba de requisitos de la importación dependiente.
 5. Portal: el asistente ya pinta `blocked_reason` y "Depende de"; si agregaste el blocker, la pantalla de la
@@ -50,7 +50,12 @@ El asistente ya modela dependencias, pero **solo para mostrar**:
 4. Clases delgadas: `XImportService`, `XImportExecutor`, `ImportXJob`, `XImportController` (copiar las de emisores).
 5. 15 rutas en `routes/api.php` dentro del grupo `admin.only` (copiar el bloque de `issuer-import`) y, si aplica,
    las de `extra-account`.
-6. Sumar el origen a `PurgeClosedImportItemsCommand` (dos listas) y el paso a `ImportWizardService::STEPS`.
+6. Sumar el origen al mapa `SERVICES` de `PurgeClosedImportItemsCommand` (cada origen se cierra con su servicio
+   dueño) y el paso a `ImportWizardService::STEPS`. El controlador usa el trait `ManagesImportSessionLifecycle` y
+   registra las cuatro rutas nuevas (`GET session/{session_id}`, `POST session/{session_id}/resume`,
+   `GET session/{session_id}/backups`, `GET session/{session_id}/history`) además de `backup` con `backup_id`.
+   Decide si es **única por empresa** (por defecto, `singleSession()` true) o **por cuenta** (`singleSession()` false,
+   `assertAccountFree` y, si `buildContext()` usa una sola sesión abierta, `guardResume`, como el paso 7).
 7. Portal: `XImportService` (API), `XImportParserService`, `X_KIND` con `masterAccountLabel`/`masterName`/
    `memberLabelPlural`, ruta `admin/x-import/:companyId` con `data.kind`, `STEP_ROUTES` en
    `import-wizard.utils.ts`.
@@ -85,14 +90,13 @@ abstractos, su normalizador y validador puros, su job (timeout < 90 s, se re-enc
 controlador delgado con los mismos endpoints. Reutiliza la pantalla con un `ImportKind` nuevo y un diálogo de fila
 propio solo si los campos lo exigen.
 
-## Mejoras detectadas en el catastro (backlog, 2026-11-26)
+## Mejoras detectadas en el catastro (backlog, 2026-11-26; revisado 2026-12-08)
 
 | # | Mejora | Por qué | Dónde |
 |---|---|---|---|
 | 1 | Completar RUT en bloque (archivo código → RUT, o aceptar la candidata única de todas las filas) | `RUT_REQUIRED` está en casi todas las filas pendientes de proveedores y emisores (440 y 97 en la foto local); hoy se resuelve fila por fila | Endpoint de acción en bloque en el servicio de rol + botón en la vista de trabajo |
-| 2 | Avisar en el portal cuándo la purga abortará una sesión abierta | Una sesión lista para ejecutar se pierde (queda aborted) a los 30 días sin actividad | `presentSession` (fecha límite) + aviso en `work` |
-| 3 | Requisito previo real entre pasos | `depends_on` está vacío y no bloquea la API | Ver receta "Requisito previo" |
+| 2 | Avisar en el portal cuándo la purga pausará o abortará una sesión abierta | A los 30 días sin actividad la purga pausa (con importadas) o aborta (sin importadas) | `presentSession` (fecha límite) + aviso en `work` |
+| 3 | Requisito previo real entre pasos | Solo el paso 7 lo exige en la API (`unmetPrerequisites`); `depends_on` de 1 a 6 está vacío | Ver receta "Requisito previo" |
 | 4 | Sugerencia de caracteres con vocales tildadas | `BrokenCharacterRepair` pone `Ñ` a todo (`ALARCÓN` → `ALARCÑN`) | `BrokenCharacterRepair` + prueba |
-| 5 | Log de la purga con la ruta del origen correcto | La purga cierra todo con `ConsigneeImportService` | `PurgeClosedImportItemsCommand` |
 | 6 | Plazo de retención de los respaldos S3 | Datos personales sin plazo (PENDIENTE §31) | Regla de ciclo de vida del bucket o comando |
 | 7 | Columnas SIGAD sin destino (bodegas, contactos, ejecutivos) | PENDIENTE §29 | Diseño nuevo |

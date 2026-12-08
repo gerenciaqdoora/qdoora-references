@@ -57,11 +57,38 @@ Modelo: `src/app/core/models/account-auxiliary-import.model.ts`; formato `src/ap
 ## Etapas de la pantalla (`stage`)
 
 `blocked` (requisitos no cumplidos: alerta con los `blockers`) → `upload` (dropzone + "Descargar formato de
-ejemplo") → `uploading` (crea la sesión y envía lotes de 500 con avance) → `work` (tabla, Ejecutar (N listas),
-Cancelar sesión) → `processing` (panel de avance; consulta `progress` cada 3 s; al recargar se retoma) → `closed`
-(resumen, descarga de respaldos, "Empezar de nuevo").
+ejemplo") → `uploading` (crea la sesión y envía lotes de 500 con avance) → `verify` (solo paso 7: verificación de la
+cuenta) → `work` (tabla, Ejecutar (N listas), Finalizar, Cancelar sesión solo si `can_cancel`) → `processing` (panel
+de avance; consulta `progress` cada 3 s; al recargar se retoma) → `paused` (sesión finalizada) o `closed`
+(completada/abortada: resumen y descargas). La etapa sale de `stage` (computed) según `session().status`.
 
-- Si existe una sesión con filas trabajadas, subir otro archivo pide confirmar "reemplazar" (`replace=true`).
+- **`paused`**: aviso «Sesión finalizada · N filas por retomar» (`pending_rows`, `imported_total`), botón
+  **Reanudar** (`resumePaused()` → `api.resume`, deja la sesión `in_progress` y vuelve a `work`), Cancelar si
+  `can_cancel` y, en el paso 7, «Importar otra cuenta» (`startOver()`). No ofrece adjuntar archivos.
+- **`ImportHistoryComponent`** (`consignee-import/import-history/`, `app-import-history`, entradas `companyId` y
+  `session`): se muestra en `paused` y, con `has_imports`, en `closed`. Lista los respaldos
+  (`api.backups`) con **Descargar** (`api.backupUrl(..., backup_id)`) y un visor paginado de solo lectura de las
+  filas importadas (`api.history` con `backupId`, búsqueda y página; `PAGE_SIZE`).
+- **Confirmaciones** (`ConfirmService`): *Finalizar* (`finalize()`) dice qué filas quedan por retomar
+  (`finalizeRemainingText`) o que se completará; *Ejecutar* (`execute()`) agrega, si `first_execution`, la
+  advertencia de que la sesión queda como la definitiva (sin otro archivo y, con la primera fila importada, sin
+  cancelar).
+- **Cancelar** solo se muestra con `session.can_cancel`.
+- **Resolver** (`consignee-import.resolver.ts`): lee `?session=ID` y, si viene, carga esa sesión
+  (`api.session(companyId, id)`; paso 7 desde el asistente); si no, `api.activeSession(companyId)` (la vigente).
+- **Asistente** (`import-wizard/`): el resumen agrega «N por retomar» (`pending_rows`) y cada cuenta del paso 7 con
+  filas por retomar enlaza a la importación con `?session=ID` («Retomar (N)»).
+- **Descargas** con `window.open(url, '_blank', 'noopener')`: `SecureTabService` no existe en el Portal Soporte.
+- **Utilidades** (`consignee-import.utils.ts`): nuevas `finalizeRemainingText(counts)` (texto de lo que queda,
+  incluidas omitidas) y `pendingRowsCount(counts)`; se eliminó `finalizeBlockedReason`. Pruebas en
+  `consignee-import.utils.spec.ts` y `import-wizard.utils.spec.ts`.
+- **Modelos TS** (`consignee-import.model.ts`): `ImportBackup {id, kind, reason, rows_count, imported_count,
+  created_at, created_by}`, `ImportHistoryRow`, `ImportHistoryPage` (paginación + `backup_id`), `FinalizeResult` y
+  los campos nuevos de la sesión (`finalized_at`, `imported_total`, `pending_rows`, `has_imports`, `can_cancel`,
+  `can_resume`, `first_execution`); `import-wizard.model.ts` suma `pending_rows` y `session_id` por cuenta.
+
+- Con una sesión sin importadas pero trabajada, subir otro archivo pide confirmar "reemplazar" (`replace=true`). Con
+  filas importadas el backend responde 409 y no hay reemplazo: se retoma la sesión.
 - El botón Ejecutar se deshabilita si no hay filas `ready` o si la maestra no calza con el archivo.
 - Las barras de cuenta y el panel RCV se muestran en `upload`, `work` (y `closed` para RCV). Las cuentas
   adicionales no bloquean; un IVA sin asociar a IVA GENERAL ofrece "Asociar al impuesto".

@@ -164,6 +164,10 @@ código con el nodo de la sesión (`type GENERAL`). El tipo efectivo distinto de
 
 ## Comunes
 
+- **Sesión única y reanudable.** Las siete importaciones heredan el ciclo de `ImportSessionService` (una sesión no
+  cancelada por empresa y origen, o por cuenta en el paso 7; finalizar pausa; reanudar; respaldos versionados; purga
+  que solo borra lo importado y respaldado). No cambió ningún formato ni validación: ver ciclo-de-vida.md.
+
 - **Caracteres dañados** (`BrokenCharacterRepair`): la sugerencia convierte toda `�` en `Ñ` salvo `N�`+número; con
   vocales tildadas se equivoca (`ALARCÓN` → `ALARCÑN`). Por eso es advertencia verificable y Soporte puede corregir el
   texto: si lo edita, la advertencia se cierra sola.

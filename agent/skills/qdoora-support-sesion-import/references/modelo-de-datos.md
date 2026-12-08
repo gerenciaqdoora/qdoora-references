@@ -4,7 +4,8 @@ Migraciones de origen: `2025_07_24_235148_add_import_job` (tablas base, nacidas 
 `2026_11_10_110000_fix_and_extend_import_sessions_for_consignees` (corrección y extensión),
 `2026_11_11_100000_create_import_step_marks_table`, `2026_11_12_100000_create_third_company_external_codes_table`
 y una migración por origen nuevo (`2026_11_12_110000` proveedores, `2026_11_13_100000` empleados,
-`2026_11_14_100000` emisores).
+`2026_11_14_100000` emisores) y `2026_12_08_110000_add_pause_to_import_sessions` (estado `paused`, `finalized_at`,
+`purged_imported_count` y `import_session_backups`).
 
 ## `import_sessions` (modelo `App\Models\Imports\SesionImportacion`)
 
@@ -14,14 +15,16 @@ y una migración por origen nuevo (`2026_11_12_110000` proveedores, `2026_11_13_
 | `user_id` | FK `users` (null on delete) | Quien abrió la sesión. Antes apuntaba por error a `core_taxes` |
 | `company_id` | FK `core_companies` | Tenant. Toda consulta filtra por él |
 | `origin` | `origin_enum` + CHECK | `purchaseImport`, `saleImport`, `honorariumImport` (Portal Cliente) · `consigneeImport`, `supplierImport`, `employeeImport`, `issuerImport` (Soporte) |
-| `status` | varchar + CHECK | `initialized`, `in_progress`, `processing`, `completed`, `error`, `aborted` |
+| `status` | varchar + CHECK | `initialized`, `in_progress`, `processing`, `paused`, `completed`, `error`, `aborted`. `paused` = finalizada con filas por retomar (reanudable) |
 | `period` | nullable | Solo lo usan las importaciones del Portal Cliente |
 | `file_path` | string | Ruta S3 del archivo original (`.../original.xls(x)`) |
 | `generated_file_path` | nullable | Legado del Portal Cliente |
 | `file_name` | string | Nombre original del archivo (se usa al descargar el respaldo) |
 | `total_rows` | int | Filas que el lector del portal declaró al abrir (≤ 20.000) |
 | `format_code` | string(50) | `SIGAD_CLIENTES_V1`, `PROVEEDORES_V1`, `EMPLEADOS_V1`, `EMISORES_V1` (auditoría) |
-| `snapshot_path` | nullable | Ruta S3 de `session.json`; se escribe **una vez** al cerrar |
+| `snapshot_path` | nullable | Ruta S3 del **último** snapshot versionado (`session-<Ymd-His>-<n>.json`); la lista completa vive en `import_session_backups` |
+| `finalized_at` | timestamptz null | Se marca al finalizar (o al pausar la purga) y **no se borra al reanudar**: distingue «reanudada» de «nunca finalizada» para el asistente |
+| `purged_imported_count` | int, default 0 | Filas `imported` que la purga ya borró (están en un snapshot). Suma a `counts.imported` e `imported_total` y cuenta como importación (`hasImports`) |
 | `execution_log` | json | Arreglo de corridas: `{user_id, started_at, finished_at, imported, failed, skipped, pending}`. Sobrevive a la purga de filas: el asistente cuenta importados desde aquí |
 | `target_account_id`, `target_node_type` | bigint, string(10) | Solo `accountAuxiliaryImport`: cuenta destino (`cuenta`\|`subcuenta`) |
 | `account_decision` | json | Solo `accountAuxiliaryImport`: decisión de la verificación `{confirmed, name_match, has_rut_column, forced_kind}`. `forced_kind` (`RUT`\|`CONCEPT`\|null) es el tipo que Soporte impuso; se aplica a la cuenta al ejecutar |
@@ -112,14 +115,42 @@ usan en el alta del cliente aduanero.
 | Consignatarios | `aduana_agent_consignees`, representantes legales, auxiliar, `CLIENTE_NACIONAL`, código `CONSIGNATARIO` | `AduanaAgentService::storeConsignee` + `ConsigneeAuxiliarySyncService` |
 | Cualquiera con rol cliente/proveedor | `cont_accounting_imputations` (RCV heredado de los defaults de la empresa) | Hook `ThirdCompanyService::heredarCuentasRcvPorDefecto` (nunca interrumpe) |
 
+## `import_session_backups` (modelo `App\Models\Imports\ImportSessionBackup`)
+
+Lista de respaldos en S3 por sesión. Solo lectura: nunca se actualiza ni borra una fila (la tabla cae en cascada
+con la sesión).
+
+| Columna | Uso |
+|---|---|
+| `company_id`, `session_id` | Tenant y sesión (FK; la descarga valida ambos, 404 si el respaldo es de otra sesión) |
+| `kind` | `original` (el Excel, al abrir) · `snapshot` (fotografía JSON de la sesión) |
+| `reason` | `opened` · `finalized` · `completed` · `aborted` · `auto_paused` (purga pausó una abierta con importadas) · `purge` (snapshot previo a borrar filas importadas) |
+| `path`, `rows_count`, `imported_count` | Ruta S3, filas fotografiadas e importadas entre ellas |
+| `created_by`, `created_at` | Usuario (null si lo escribió la purga) y fecha. Índice `idx_import_session_backups_session (session_id, created_at)` |
+
+La migración rellenó, por cada sesión de Soporte existente, `file_path` → `original/opened` y `snapshot_path` →
+`snapshot` (`completed` o `aborted` según su estado).
+
 ## Respaldo en S3 y retención
 
-- Carpeta: `company/{company_id}/imports/{consignees|suppliers|employees|issuers}/{session_id}/`.
-- `original.xls(x)`: se sube al abrir la sesión. `session.json`: fotografía final (sesión, conteos,
-  `execution_log` y todas las filas con original, normalizada, errores y resultado) al cerrar `completed` o `aborted`.
-- Descarga solo con URL firmada de 5 minutos (`GET .../session/{id}/backup?file=original|snapshot`), con log.
-- **Purga** `imports:purge-closed-items --days=30` (diaria 03:30): aborta sesiones abiertas sin actividad hace
-  más de 30 días (con respaldo) y borra las filas de sesiones cerradas con `snapshot_path`. Usa
-  `ConsigneeImportService::closeSession` para todas: el log de una sesión de proveedores cerrada por la purga sale
-  con la ruta de consignatarios (sin efecto en datos).
-- Plazo de los respaldos en S3: **sin definir** (PENDIENTE §31, Ley 21.719).
+- Carpeta: `company/{company_id}/imports/{consignees|suppliers|employees|issuers|…}/{session_id}/` (la de cada
+  servicio dueño, `backupFolder()`).
+- `original.xls(x)`: se sube al abrir la sesión (respaldo `opened`). Los snapshots son
+  `session-<Ymd-His>-<n>.json` (`n` = ordinal del snapshot de la sesión): sesión, conteos, `execution_log`, el
+  `reason` y todas las filas con original, normalizada, errores y resultado. Se escribe uno al finalizar, completar,
+  abortar, pausar por purga y antes de borrar filas importadas; **nunca se sobrescribe**.
+- Descarga solo con URL firmada de 5 minutos (`GET .../session/{id}/backup?file=original|snapshot` o
+  `?backup_id=ID`), con log. El visor de historial lee el snapshot desde S3 y devuelve solo la página
+  (`GET .../session/{id}/history`).
+- **Purga** `imports:purge-closed-items --days=30` (diaria 03:30; opciones `--session=ID` y `--days=0`, este
+  último solo fuera de producción: en producción el mínimo es 1 día). Resuelve el servicio dueño de cada origen
+  (mapa `SERVICES`); ya no usa `ConsigneeImportService` para todo.
+
+| Sesión (inactiva hace > N días) | Acción |
+|---|---|
+| `initialized`/`in_progress` **con** importadas | → `paused` (snapshot `auto_paused`, marca `finalized_at`): no se pierde lo pendiente |
+| `initialized`/`in_progress` **sin** importadas | → `aborted` (con respaldo) |
+| `paused` | Escribe un snapshot (`purge`) y solo entonces borra las filas `imported`, sumándolas a `purged_imported_count`. Conserva las importadas cuyo `group_key` tenga hermanas sin importar. Las no ejecutadas se conservan. Si S3 falla no se borra nada |
+| `completed`/`aborted` con `snapshot_path` | Borra todas sus filas (la copia completa queda en S3), como antes |
+
+- Plazo de los respaldos en S3: **sin definir** (PENDIENTE §31, «Alcance ampliado 2026-12-08», Ley 21.719).
