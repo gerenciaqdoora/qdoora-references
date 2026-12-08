@@ -1024,6 +1024,7 @@ Cada sesión de importación de consignatarios deja un respaldo permanente en `c
 
 **Actualización (2026-12-08, retención y cierre).** Resuelto en código: (b) quedan a lo más un original y un snapshot vivos por sesión (acumulativo NDJSON); (c) `imports:backfill-backup-counts` recalcula los conteos; las pausadas sin actividad a 180 días se marcan «por revisar» y tienen salida definitiva («Cerrar definitivamente»); cancelar elimina todo (original, filas y respaldos); las filas no importadas de los snapshots de sesiones terminadas se guardan sin RUT ni nombres.
 **Excepción aceptada (decisión de negocio, validación legal pendiente).** El original y el último snapshot de las sesiones **completadas y finalizadas se conservan sin plazo de expiración** en S3, como respaldo físico de lo cargado en el alta del cliente y evidencia ante reclamos. Contienen RUT y nombres de lo efectivamente importado. Finalidad: respaldo y trazabilidad de la carga; acceso solo de administradores de Soporte con registro de cada consulta. **Pendiente:** que el abogado valide la finalidad, la base de licitud y si corresponde un plazo (p. ej. alineado al archivo de despachos) y qué hacer al vencer. Las pausadas conservan sus filas completas hasta decidir una persona.
+**Seguimiento:** la validación legal se rastrea en §35.
 
 **Definir.**
 1. Finalidad declarada del respaldo (auditoría y trazabilidad de la carga) y su base de licitud.
@@ -1086,3 +1087,22 @@ Cada sesión de importación de consignatarios deja un respaldo permanente en `c
 3. Revisar `CorreoDeCuentaModificado`, que sigue con `template_id: 'TEMPLATE_ID_PENDIENTE'`, para que al crear su plantilla use la variable `URL` y no un enlace fijo.
 
 **Criterio de cierre.** Un suscriptor creado en desarrollo recibe el correo con el botón hacia `http://localhost:4201`, y el mismo alta en QA lo lleva a la URL de QA. Ninguna plantilla de `resources/views/emails/mailsersend/` contiene un `href` con dominio fijo de la aplicación.
+
+---
+
+## 35. Ley 21.719 · Validación legal de la conservación sin plazo de las importaciones completadas y finalizadas
+
+**Estado**: pendiente (decisión con asesoría legal) · **Detectado**: 2026-12-08 (retención y cierre de respaldos de importación) · **Capa**: negocio + backend (S3) · **Esfuerzo**: S · **Criticidad**: MEDIA
+**Relacionado.** §31 (plazo de conservación de los respaldos de importación) · skill `ley-21719-datos-personales`. Diseño: `docs/designs/2026-12-08-retencion-y-cierre-de-respaldos-de-importacion.md`.
+
+**Problema.** Por decisión de negocio, el original y el último snapshot de las sesiones de importación **completadas y finalizadas se conservan sin plazo de expiración** en S3: son el respaldo físico de lo cargado en el alta del cliente y la evidencia si el cliente reclama. Contienen RUT y nombres de lo efectivamente importado (de los no importados solo quedan número de fila, estado y códigos de motivo). La Ley 21.719 (vigente desde el 1 de diciembre de 2026) exige finalidad y plazo de conservación limitado; hoy esa excepción está registrada pero **no validada por un abogado**.
+
+**Falta.**
+1. Que el abogado valide la finalidad («respaldo y trazabilidad de la carga inicial del cliente»), la base de licitud y si la conservación indefinida es defendible o corresponde un plazo (p. ej. alineado al archivo de despachos del cliente).
+2. Si se fija un plazo: qué ocurre al vencer (eliminación o anonimización) y el mecanismo (comando programado o regla de ciclo de vida del bucket sobre `imports/`). Hoy no existe ninguno para lo completado.
+3. Si no se fija plazo: dejar la finalidad y el acceso (solo administradores de Soporte, con registro de cada consulta) en el registro de actividades de tratamiento y en el aviso de privacidad.
+4. Confirmar lo mismo para las sesiones **pausadas**: hoy conservan sus filas completas hasta que una persona decide (se marcan «por revisar» a los 180 días, sin borrado automático).
+
+**Ya resuelto (2026-12-08).** Cancelar elimina todo; un solo snapshot vivo por sesión; filas no importadas sin datos personales en snapshots terminados; salida «Cerrar definitivamente» para pausadas; comando `imports:redact-completed-snapshots` para los snapshots anteriores.
+
+**Criterio de cierre.** Opinión legal registrada (finalidad, base de licitud y plazo o ausencia de él), mecanismo de expiración implementado y probado si se fijó plazo, y el registro de actividades de tratamiento y el aviso de privacidad actualizados. Al cerrar, actualizar §31 y la regla «Retención y cierre de respaldos de importación» de `BACKEND_RULES.md`.

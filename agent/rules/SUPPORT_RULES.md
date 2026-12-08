@@ -219,6 +219,7 @@ Diseño: `docs/designs/2026-12-07-codigos-sigad-por-asociacion-y-tipo-auxiliar.m
 - **Cancelada:** «Se eliminaron los archivos y filas de esta sesión»; el encabezado no muestra el archivo (ya no existe en S3).
 - El historial muestra los respaldos reemplazados o eliminados sin botones; «Pausa por inactividad» y «Cierre definitivo» son motivos propios. Al paginar, la tabla no colapsa (`aria-busy`).
 - Al reanudar, el aviso dice que las filas pendientes se volvieron a evaluar.
+- **«No aplica» abre `NotApplicableDialogComponent`, nunca se marca con un clic:** el diálogo avisa que la importación debería iniciarse y completarse y que el paso 7 quedará habilitado sin esos auxiliares, pide el tipo («No se realizó» / «No se va a realizar») y un motivo obligatorio (15 a 500 caracteres, con contador). El botón queda deshabilitado hasta que sea válido. El asistente muestra el motivo y quién lo declaró en el detalle de la fila, la columna de resumen dice qué se declaró (`notApplicableLabel`) y «No se realizó» agrega el chip «Pendiente de hacer».
 
 ---
 

@@ -4,6 +4,8 @@ Todos los cambios notables de este proyecto serán documentados en este archivo.
 
 ---
 
+- [2026-12-08] docs(importaciones): regla de «No aplica» con motivo y pendiente §35 de validación legal de la conservación
+
 - [2026-12-08] docs(importaciones): reglas de retención y cierre de respaldos, excepción de conservación en PENDIENTE §31 y memoria
 
 - [2026-12-08] docs(reglas): sesión de importación única y reanudable (reglas de backend y Soporte, decisión en MEMORY y retención de respaldos en PENDIENTE 31)

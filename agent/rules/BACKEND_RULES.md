@@ -666,6 +666,12 @@ Diseño: `docs/designs/2026-12-08-retencion-y-cierre-de-respaldos-de-importacion
 - **Por revisar:** `review_due` = `paused` sin actividad más de `config('imports.pause_review_days')` (180). Solo marca; nunca borra. `--days=0` de la purga solo en `config('imports.zero_days_environments')` (`local`, `testing`).
 - **Comandos de datos (simulan por defecto, `--fix` aplica; los corre el usuario):** `imports:backfill-backup-counts`, `imports:delete-aborted-backups`, `imports:redact-completed-snapshots`. Tras la migración `2026_12_08_120000` la API falla en consultas a `import_session_backups` hasta migrar.
 
+### Asistente de importaciones — «No aplica» es una declaración (dic-2026)
+- **NUNCA un paso pasa a «No aplica» sin motivo.** `ImportWizardService::markNotApplicable` exige `reason_type` (`not_done`: no se realizó, se hará después · `not_planned`: no se va a realizar) y `reason` de 15 a 500 caracteres (`MarkStepNotApplicableRequest`, y el servicio lo revalida con 422). Solo un paso `pending` y solo administradores.
+- Se guardan en `import_step_marks` (`reason_type`, `reason`, `marked_by`, `updated_at`) y se registran en el log de auditoría, igual que «Deshacer» (`unmark`). Las marcas anteriores a la migración `2026_12_08_130000` quedan con motivo nulo y se muestran «Sin motivo registrado».
+- «No aplica» sigue resolviendo el requisito del paso 7, pero la importación de cada rol debe iniciarse y completarse: es la excepción de Soporte, no el camino normal. El resumen de cada paso expone `not_applicable` (`reason_type`, `reason`, `marked_by_name`, `marked_at`).
+- Al certificar, NUNCA marques pasos como «No aplica» para destrabar el paso 7: importa de verdad cada rol.
+
 ### Códigos SIGAD por asociación auxiliar-cuenta (dic-2026)
 Diseño: `docs/designs/2026-12-07-codigos-sigad-por-asociacion-y-tipo-auxiliar.md` · plan: `docs/implementations/2026-12-07-codigos-sigad-por-asociacion-y-tipo-auxiliar.md`. El código SIGAD solo sirve para resolver al auxiliar al importar los libros de SIGAD (ventas, compras, boletas, comprobantes): cada línea trae cuenta + código.
 - **TODO código externo de un auxiliar se escribe contra una cuenta mayor** (`App\Support\Imports\CodeNode`: `node_type` cuenta|subcuenta + `node_id`) con `ThirdCompanyExternalCodeService::assign(..., ?CodeNode $node)`. Es único por (empresa, origen, cuenta) y un auxiliar tiene como máximo un código por cuenta (N códigos en N cuentas). NUNCA lo resuelvas por `type`: usa `resolve($companyId, $origin, $node, $code)`.
