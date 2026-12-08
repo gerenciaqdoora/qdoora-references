@@ -214,6 +214,11 @@ Diseño: `docs/designs/2026-12-07-codigos-sigad-por-asociacion-y-tipo-auxiliar.m
 - **Cancelar** solo se muestra con `can_cancel`.
 - El historial (`app-import-history`) lee los respaldos de S3, no `import_items`. Los datos de la sesión se refrescan con `api.session(id)`, no con `activeSession`.
 - Paso por cuenta: el asistente enlaza cada cuenta con filas por retomar a `?session=ID`, y el resolver abre esa sesión.
+- **Pausada:** muestra las filas en solo lectura (`ImportWorkComponent` con `readOnly`) en la pestaña «Filas por retomar», junto a «Historial y respaldos», con **Reanudar** y **Cerrar definitivamente** (`can_close`). Si `review_due`, alerta «Sin actividad hace N días» y chip «Por revisar» en el asistente.
+- **Todo botón que elimina o cierra explica qué hace antes de ejecutarse:** el diálogo (tono `danger`) detalla el archivo por nombre, las filas y los respaldos que se eliminan (`cancelDiscardMessage`) o lo que se descarta (`closeDiscardMessage`), y avisa que es irreversible. NUNCA un texto genérico.
+- **Cancelada:** «Se eliminaron los archivos y filas de esta sesión»; el encabezado no muestra el archivo (ya no existe en S3).
+- El historial muestra los respaldos reemplazados o eliminados sin botones; «Pausa por inactividad» y «Cierre definitivo» son motivos propios. Al paginar, la tabla no colapsa (`aria-busy`).
+- Al reanudar, el aviso dice que las filas pendientes se volvieron a evaluar.
 
 ---
 

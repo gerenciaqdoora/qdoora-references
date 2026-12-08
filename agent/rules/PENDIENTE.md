@@ -1022,6 +1022,9 @@ Cada sesión de importación de consignatarios deja un respaldo permanente en `c
 
 **Definir (adicional).** (a) Finalidad y plazo máximo de las filas sin ejecutar de una sesión pausada. (b) Expiración de los snapshots, que ahora son varios por sesión. (c) Los respaldos anteriores a la migración `2026_12_08_110000` quedan con 0 importadas en la tabla y no muestran «Ver filas» en el visor (se pueden descargar).
 
+**Actualización (2026-12-08, retención y cierre).** Resuelto en código: (b) quedan a lo más un original y un snapshot vivos por sesión (acumulativo NDJSON); (c) `imports:backfill-backup-counts` recalcula los conteos; las pausadas sin actividad a 180 días se marcan «por revisar» y tienen salida definitiva («Cerrar definitivamente»); cancelar elimina todo (original, filas y respaldos); las filas no importadas de los snapshots de sesiones terminadas se guardan sin RUT ni nombres.
+**Excepción aceptada (decisión de negocio, validación legal pendiente).** El original y el último snapshot de las sesiones **completadas y finalizadas se conservan sin plazo de expiración** en S3, como respaldo físico de lo cargado en el alta del cliente y evidencia ante reclamos. Contienen RUT y nombres de lo efectivamente importado. Finalidad: respaldo y trazabilidad de la carga; acceso solo de administradores de Soporte con registro de cada consulta. **Pendiente:** que el abogado valide la finalidad, la base de licitud y si corresponde un plazo (p. ej. alineado al archivo de despachos) y qué hacer al vencer. Las pausadas conservan sus filas completas hasta decidir una persona.
+
 **Definir.**
 1. Finalidad declarada del respaldo (auditoría y trazabilidad de la carga) y su base de licitud.
 2. Plazo de conservación (p. ej. alineado al plazo que la agencia debe conservar su archivo de despachos) y qué pasa al vencer: eliminación o anonimización.
