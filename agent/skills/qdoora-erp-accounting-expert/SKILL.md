@@ -148,22 +148,34 @@ Su razón de ser es impedir asientos con la naturaleza invertida: `CLIENTE_NACIO
 
 ### 1.6 Imputación Contable Centralizada (`cont_accounting_imputations`)
 
-**Qué es**: la respuesta a *"¿a qué cuenta mayor, con qué auxiliar y qué centro de costo debe imputar ESTE proceso automático?"* para un tercero (RCV), un impuesto de la empresa, un producto, una categoría de producto o un concepto de nómina. Es una **entidad de primera clase** con dueño polimórfico (`imputable_type` + `imputable_id`) — no una columna repetida en cada tabla de configuración. Reemplazó la tupla `(account_id, sub_account_id, auxiliary_id, cost_center_id)` que antes vivía copiada en 7 tablas distintas.
+**Qué es**: la respuesta a *"¿a qué cuenta mayor, con qué auxiliar y qué centro de costo debe imputar ESTE proceso automático?"* para un tercero (RCV), la propia empresa (cuenta RCV por defecto), un impuesto de la empresa, un producto, una categoría de producto o un concepto de nómina. Es una **entidad de primera clase** con dueño polimórfico (`imputable_type` + `imputable_id`) — no una columna repetida en cada tabla de configuración. Reemplazó la tupla `(account_id, sub_account_id, auxiliary_id, cost_center_id)` que antes vivía copiada en 7 tablas distintas.
 
 **Dueño único**: solo el Service de imputaciones escribe sobre esta tabla. Ningún Service de dominio (RCV, Impuestos, Productos, Nómina) muta el registro directamente — es Service Ownership aplicado a una entidad transversal (ver regla de rechazo #4 y #11).
 
-**Un slot por dueño y propósito**: la clave es `(imputable_type, imputable_id, purpose)`, única. Cada `purpose` es un slot semántico fijo; un dueño puede tener varios propósitos (un tercero tiene hasta 4, uno por naturaleza RCV) pero nunca dos imputaciones para el mismo propósito — la segunda pisa a la primera, no la duplica.
+**Un slot por dueño y propósito**: la clave es `(imputable_type, imputable_id, purpose)`, única. Cada `purpose` es un slot semántico fijo; un dueño puede tener varios propósitos (un tercero tiene hasta 4 `rcv_net_*`, uno por naturaleza y tipo de valor RCV; la empresa tiene hasta 4 `rcv_default_*`) pero nunca dos imputaciones para el mismo propósito — la segunda pisa a la primera, no la duplica.
 
-**Los `purpose` vigentes** (11, agrupados por dominio y dueño):
+**Los `purpose` vigentes** (15, agrupados por dominio y dueño):
 
 | `purpose` | Dueño (`imputable_type`) | Dominio |
 |---|---|---|
 | `rcv_net_sale_affected` / `rcv_net_sale_exempt` | Tercero | Cuenta del neto de **venta**, afecto/exento |
 | `rcv_net_purchase_affected` / `rcv_net_purchase_exempt` | Tercero | Cuenta del neto de **compra**, afecto/exento |
+| `rcv_default_sale_affected` / `rcv_default_sale_exempt` | Empresa (`Company`) | RCV: cuenta **por defecto** de venta, afecto/exento |
+| `rcv_default_purchase_affected` / `rcv_default_purchase_exempt` | Empresa (`Company`) | RCV: cuenta **por defecto** de compra, afecto/exento |
 | `tax_purchase` / `tax_sale` | Impuesto de la empresa | Cuenta del impuesto por módulo |
 | `product_purchase` / `product_sale` | Producto | Cuenta de compra/venta del producto |
 | `product_category_purchase` / `product_category_sale` | Categoría de producto | Cuenta de compra/venta por defecto de la categoría |
 | `payroll_concept` | Concepto de haber/descuento | Cuenta del concepto en la liquidación |
+
+Los `rcv_net_*` (dueño Tercero) son la cuenta del neto **por auxiliar**; los `rcv_default_*` (dueño Empresa) son la cuenta **por defecto de la empresa**, que se copia a los auxiliares (ver «Defaults RCV de la empresa y herencia»).
+
+**Dueños posibles (`imputable_type`)**: Tercero, Empresa, Impuesto de la empresa, Producto, Categoría de producto y Concepto de haber/descuento. Cada `purpose` pertenece a un solo tipo de dueño; guardarlo sobre otro se rechaza.
+
+**Naturaleza de la tabla**: es **configuración reutilizable**, no un registro transaccional. No lleva borrado lógico ni `created_by`/`updated_by`, y quitar una imputación la **borra físicamente**. La ley de inmutabilidad (Leyes Universales) protege los **comprobantes ya contabilizados**: no cambian aunque la imputación que los originó cambie o se elimine. Esto no contradice la regla de rechazo #13: cuando cambian los requisitos de una cuenta, la imputación se recalcula a `needs_review`, no se borra.
+
+**Estructura mínima** (en lenguaje de negocio): tabla `cont_accounting_imputations`; clave única (dueño polimórfico + `purpose`); la cuenta mayor es el par `account_id` + `sub_account_id` (este nullable); `auxiliary_id` y `cost_center_id` opcionales; `needs_review` + `review_reason`; índice por (empresa, cuenta, subcuenta) para el reverse-lookup y por (empresa, `needs_review`) para los pendientes.
+
+**Regla de naturaleza**: todo `purpose` `rcv_*` de **venta** (neto o default) solo admite cuentas con `rcv_operation = sale`; los de **compra**, `purchase` (atributo de la sección 1.4). Se valida al guardar y se revalida al recalcular: si la cuenta deja de ser de esa naturaleza, la imputación queda `needs_review` con la glosa «La cuenta dejó de ser operativa de esta naturaleza.»
 
 **Multitenancy forzosa**: `company_id` se guarda de forma redundante — es derivable del dueño vía join polimórfico — porque sin esa columna el reverse-lookup *"¿qué configuraciones usan esta cuenta?"* no podría filtrarse por empresa sin un JOIN polimórfico. Se calcula siempre **desde el dueño**, nunca se acepta del request (regla de rechazo #2 y #12).
 
@@ -191,6 +203,13 @@ Su razón de ser es impedir asientos con la naturaleza invertida: `CLIENTE_NACIO
 **Reverse-lookup — "¿qué se rompe si cambio esta cuenta?"**: toda imputación indexa por cuenta mayor (`company_id` + cuenta/subcuenta). Antes de bloquear, desactivar o cambiar un flag operativo de una cuenta, el flujo correcto es **consultar primero** qué imputaciones dependen de ella — no descubrirlo cuando un proceso de centralización falla más tarde.
 
 **Colapso del neto RCV en 4 `purpose` sobre el mismo Tercero**: la configuración "cuenta del neto por auxiliar" (venta/compra × afecto/exento) no es una tabla propia — son 4 slots sobre el mismo tercero. Antes de poder configurar cualquiera de los 4, las **cuentas maestras** de esa naturaleza deben estar asignadas en el plan de cuentas (venta: `CLIENTE_NACIONAL` + `IVA_DEBITO_FISCAL`; compra: `PROVEEDOR_NACIONAL` + `IVA_CREDITO_FISCAL`) — es un **prerrequisito bloqueante**, no una advertencia: sin las maestras, RCV no puede operar aunque el neto esté configurado.
+
+**Defaults RCV de la empresa y herencia**
+- La empresa define **una cuenta por defecto por naturaleza (venta/compra) y tipo de valor (afecto/exento)**: hasta 4, con dueño la propia empresa.
+- Se **copia a los slots vacíos** de los auxiliares con el rol (`rcv_default_x` → `rcv_net_x`). **Nunca pisa** una configuración propia vigente (sin `needs_review`) y **omite** los defaults en `needs_review`. Un default inservible no genera error: el auxiliar queda sin configurar, para completarlo a mano.
+- **Eliminar un default no modifica lo ya heredado** por los auxiliares: la copia es independiente.
+- **Guardar un default exige las cuentas maestras de la naturaleza** (mismo prerrequisito bloqueante que la configuración por auxiliar, más abajo).
+- El **auxiliar y el centro de costo de un default deben pertenecer a la empresa**, porque se replican a todos los auxiliares (anti-IDOR).
 
 ### 2. `COMPROBANTE` (Vouchers)
 - **Ley de Oro (Partida Doble)**: Para que un comprobante se pueda marcar como válido (Guardar/Contabilizar), la suma de todos sus **Débitos** DEBE ser matemáticamente exacta a la suma de sus **Créditos**. Descuadre de tolerancia = $0.
@@ -238,6 +257,8 @@ Si un agente constructor te hace una consulta que rompa las reglas comerciales, 
 13. **Rechaza borrar o vaciar una imputación cuando cambia un requisito de cuenta o el flag de centro de costo de la empresa.** El comportamiento correcto es recalcular y marcar `needs_review`, nunca destruir la configuración que el usuario ya cargó.
 14. **Rechaza usar una imputación con `needs_review = true` para generar un asiento.** Es el punto de bloqueo real del ciclo de vida; contabilizar con ella sería registrar contra un dato que el propio sistema marcó como incompleto.
 15. **Rechaza pedir al usuario un dato que el `purpose` ya declara como `provides()` en tiempo de ejecución** (ej. centro de costo en `payroll_concept`, auxiliar en el impuesto IVA General). Pedirlo duplica la fuente de verdad; omitir la declaración sin pedirlo deja la imputación en revisión permanente.
+16. **Rechaza configurar un `purpose` `rcv_*` con una cuenta cuya `rcv_operation` no coincide con la naturaleza del propósito** (venta con cuenta de compra, o al revés, o sin naturaleza).
+17. **Rechaza que un default RCV acepte auxiliar o centro de costo de otra empresa:** se copia a todos los auxiliares de la empresa, así que aceptarlos de otra sería replicar un dato ajeno en cada uno.
 
 ---
 
