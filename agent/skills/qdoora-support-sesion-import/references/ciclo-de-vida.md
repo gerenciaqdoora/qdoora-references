@@ -118,6 +118,9 @@ importación propia; un escenario bloqueado devuelve su mensaje). Se guarda en `
 fuerza RUT sobre un archivo sin columna Rut, la sesión queda en `name_match` (cruce por nombre con fichas que ya
 tienen documento).
 
+**Mensaje `account_kind_differs`.** La frase «Ya tiene N auxiliares asociados…» aparece solo cuando la sesión queda
+bloqueada; con el selector visible el motivo lo da el selector (`force_block_reason`).
+
 **Precedencia del tipo efectivo** (`effectiveKind`): maestra (si exige RUT o concepto) > forzado > cuenta > archivo.
 
 **Aplicación.** El tipo efectivo (forzado) se aplica a la cuenta **al ejecutar** (`execute()`, antes de despachar el job y solo si hay filas listas), no al confirmar (cancelar no deja la cuenta

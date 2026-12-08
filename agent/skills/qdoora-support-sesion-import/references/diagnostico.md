@@ -113,10 +113,9 @@ códigos **sin cuenta**, que reaparecen en la consulta «sin cuenta».
 | `RUT_INVALID`, `DOCUMENT_INVALID` | Corregir el RUT u omitir la fila (RUT de relleno como `77777777`) |
 | `CODE_DUPLICATED`, `RUT_DUPLICATED` | Omitir una de las filas repetidas; la otra se libera sola |
 | `CODE_IN_USE`, `AUX_HAS_OTHER_CODE` | El código está tomado en esa cuenta o el auxiliar ya tiene otro código en ella: corregir el código o omitir |
-| `NAME_EXISTS_WITH_RUT` | Cuenta de concepto, nombre ya existe con RUT: en el diálogo, «Crear ficha nueva en esta cuenta» (homónimo) o renombrar/omitir |
-| `AUXILIARY_NOT_FOUND` | Cuenta con RUT sin RUT en el archivo: elegir una ficha candidata del tipo correcto o corregir el RUT |
+| `NAME_EXISTS_WITH_RUT` | Importación por cuenta: «Crear ficha nueva en esta cuenta» (homónimo, queda `HOMONYM_CREATED`) o renombrar/omitir. En roles (Desembolsos): renombrar u omitir |
+| `AUXILIARY_NOT_FOUND` | Cuenta con RUT sin RUT en el archivo: «Usar este RUT» con una candidata, «Crear ficha nueva» o corregir el RUT |
 | `HOMONYM_CREATED` | Verificar que la ficha de concepto nueva no es la misma que la que tiene RUT |
-| `RESOLUTION_INVALID` | La ficha elegida ya no sirve (cambió la fila o el tipo): elegir otra en el diálogo |
 | `AUX_KIND_MISMATCH` | El código es de una ficha del tipo contrario a la cuenta: corregir el código u omitir |
 | Verificación de la cuenta sin selector de tipo habilitado | Leer `force_block_reason`: `has_associations`, `master_requires` u `own_import_role`; no es un fallo, es la regla |
 | 422 al confirmar con `force_kind` | El escenario está bloqueado o `can_force` es false: no se salta forzando el tipo |

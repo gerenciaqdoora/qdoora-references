@@ -35,9 +35,9 @@ Modelo: `src/app/core/models/account-auxiliary-import.model.ts`; formato `src/ap
   no solo en `title`. Forzar un tipo distinto del actual de la cuenta pide confirmación con `ConfirmService`. Envía
   `PUT account-check` con `{action, force_kind?}`. Ya no hay selector del «espacio» de códigos.
 - **Diálogo de fila** (`account-auxiliary-item-panel`): lista los candidatos con su tipo (`candidateKindLabel`:
-  «Con RUT» / «Concepto»); el botón de uso (`use_existing`) solo aparece si `fits_account`; «Crear ficha nueva en
-  esta cuenta» (`create_new`) y el aviso de `HOMONYM_CREATED` con su verificación. Persiste con `persist(..., resolution)`.
-- **Utilidades** (`account-auxiliary-import.utils.ts`): `detectedLabel`, `forceBlockLabel`, `candidateKindLabel`.
+  «Con RUT» / «Concepto»); «Usar este RUT» aparece solo para fichas con RUT que encajan (`fits_account`; no hay botón para usar un
+  concepto); «Crear ficha nueva en esta cuenta» (`create_new`, la única resolución) y el aviso de `HOMONYM_CREATED` con su verificación. Persiste con `persist(..., resolution)`.
+- **Utilidades** (`account-auxiliary-import.utils.ts`): `detectedLabel`, `forceBlockLabel`, `candidateKindLabel`, `kindPhrase` (frase del tipo, p. ej. «con RUT o pasaporte» / «de concepto (sin RUT)»).
 
 ## Campos del `ImportKind`
 

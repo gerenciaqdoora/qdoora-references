@@ -142,16 +142,15 @@ RUT/pasaporte). Antes de trabajar filas hay un paso de verificación de la cuent
 
 | Código | Nivel | Regla |
 |---|---|---|
-| `HOMONYM_CREATED` | advertencia (verificable) | Nueva. Existe una ficha con RUT del mismo nombre y Soporte eligió `create_new`: se crea además una ficha de concepto distinta |
-| `RESOLUTION_INVALID` | error | Nueva. La ficha de `use_existing` ya no existe, es de otra empresa o no es del tipo de la cuenta; o la resolución caducó |
-| `NAME_EXISTS_WITH_RUT` | error **resoluble** | Cuenta de concepto y el nombre ya existe como ficha con RUT: Soporte elige `create_new` (homónimo, con `HOMONYM_CREATED`), usar una ficha candidata del tipo correcto o renombrar/omitir |
-| `AUXILIARY_NOT_FOUND` | error **resoluble** | Cuenta con RUT, el archivo no trae RUT y el nombre no calza con una ficha con documento: Soporte elige una candidata |
+| `HOMONYM_CREATED` | advertencia (verificable) | Nueva. Aparece al crear la ficha nueva: existe una ficha con RUT del mismo nombre y Soporte eligió `create_new`, así que se crea además una ficha de concepto distinta |
+| `NAME_EXISTS_WITH_RUT` | error **resoluble** | Cuenta de concepto y el nombre ya existe como ficha con RUT. Si el contexto lleva `resolvable` (importación por cuenta) el mensaje ofrece crear la ficha nueva: Soporte elige `create_new` y la fila pasa con `HOMONYM_CREATED`. En las importaciones por rol (p. ej. Desembolsos) no hay `resolvable` y conserva «renombre la fila o omítala» |
+| `AUXILIARY_NOT_FOUND` | error **resoluble** | Cuenta con RUT, el archivo no trae RUT y el nombre no calza con una ficha con documento: se resuelve con `create_new` (o «Usar este RUT» con una candidata) |
 | `NAME_AMBIGUOUS` | error | Más de un concepto con ese nombre (trae `candidates`) |
 | `AUX_KIND_MISMATCH` | error | El código pertenece a una ficha de tipo contrario a la cuenta |
 | `AUX_HAS_OTHER_CODE` | error | Ahora se refiere a **la cuenta**: el auxiliar ya tiene otro código SIGAD en esta cuenta |
 
 **Candidatos.** Cada candidato trae `{id, rut, name, kind: 'RUT'|'CONCEPT', fits_account}`; `fits_account` es true
-si su tipo es el que exige la cuenta. Solo los que calzan se pueden usar (`use_existing`).
+si su tipo es el que exige la cuenta. Solo las fichas con RUT que calzan se aplican, con «Usar este RUT» (se resuelven por documento). No existe `use_existing`: con la unicidad por tipo de documento un concepto no puede ser ambiguo, y el resto se resuelve con `create_new`.
 
 **Unicidad de fichas (`ThirdCompanyService::validaUnicidadPorEmpresa`).** El tipo de documento distingue la ficha;
 una ficha sin documento es un concepto y su nombre solo choca con otro concepto (coincide con

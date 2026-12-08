@@ -41,7 +41,7 @@ completa) y el `down()` borra primero las sesiones de ese origen.
 | `session_id` | FK cascade | — |
 | `row_number` | int | Fila del Excel (consignatarios ≥ 4, roles ≥ 2) |
 | `raw_data` | json | Columnas tal como llegaron (letra → valor en consignatarios; clave → valor en roles). **Inmutable** |
-| `normalized_data` | json | Fila normalizada y editable por Soporte. En la importación por cuenta puede traer `resolution = {type: use_existing\|create_new, aux_id, for}`: `for` es la huella de la fila (`AccountAuxiliaryRowNormalizer::fingerprint`: código + nombre + documento) y la resolución caduca si cualquiera de los tres cambia; `aux_id` solo vale contra el contexto de la empresa y del tipo de la cuenta (si no, `RESOLUTION_INVALID`) |
+| `normalized_data` | json | Fila normalizada y editable por Soporte. En la importación por cuenta puede traer `resolution = {type: 'create_new', for}`: es la **única** resolución (Soporte decide crear una ficha nueva aunque exista otra con el mismo nombre; no existe `use_existing`, las fichas con RUT se aplican por documento con «Usar este RUT»). `for` es la huella de la fila (`AccountAuxiliaryRowNormalizer::fingerprint`: código, nombre y documento) y la resolución caduca si alguno cambia |
 | `validation_errors` | json | `[{code, field, message, candidates?}]`: bloquean |
 | `validation_warnings` | json | Advertencias e informativas mezcladas: `[{code, level: warning|info, field, message, original?, suggested?, verified, verified_by, verified_at, bulk}]` |
 | `is_valid` | bool | `true` solo si `ready` o `imported` |
