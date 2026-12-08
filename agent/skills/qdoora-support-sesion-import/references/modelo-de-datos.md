@@ -23,6 +23,9 @@ y una migración por origen nuevo (`2026_11_12_110000` proveedores, `2026_11_13_
 | `format_code` | string(50) | `SIGAD_CLIENTES_V1`, `PROVEEDORES_V1`, `EMPLEADOS_V1`, `EMISORES_V1` (auditoría) |
 | `snapshot_path` | nullable | Ruta S3 de `session.json`; se escribe **una vez** al cerrar |
 | `execution_log` | json | Arreglo de corridas: `{user_id, started_at, finished_at, imported, failed, skipped, pending}`. Sobrevive a la purga de filas: el asistente cuenta importados desde aquí |
+| `target_account_id`, `target_node_type` | bigint, string(10) | Solo `accountAuxiliaryImport`: cuenta destino (`cuenta`\|`subcuenta`) |
+| `account_decision` | json | Solo `accountAuxiliaryImport`: decisión de la verificación `{confirmed, name_match, has_rut_column, forced_kind}`. `forced_kind` (`RUT`\|`CONCEPT`\|null) es el tipo que Soporte impuso; se aplica a la cuenta al ejecutar |
+| `code_space` | string(30) | **Sin uso** en sesiones nuevas (el «espacio de códigos» desapareció; el código vive en la cuenta). Queda la columna por las sesiones históricas: no la leas ni la escribas |
 | `created_at`, `updated_at` | timestamptz | `updated_at` es el latido: el job lo toca en cada fila y la recuperación de `processing` lo compara en la base |
 
 Índice: `idx_import_sessions_company_origin_status (company_id, origin, status)`.
@@ -38,7 +41,7 @@ completa) y el `down()` borra primero las sesiones de ese origen.
 | `session_id` | FK cascade | — |
 | `row_number` | int | Fila del Excel (consignatarios ≥ 4, roles ≥ 2) |
 | `raw_data` | json | Columnas tal como llegaron (letra → valor en consignatarios; clave → valor en roles). **Inmutable** |
-| `normalized_data` | json | Fila normalizada y editable por Soporte |
+| `normalized_data` | json | Fila normalizada y editable por Soporte. En la importación por cuenta puede traer `resolution = {type: use_existing\|create_new, aux_id, for}`: `for` es la huella de la fila (`AccountAuxiliaryRowNormalizer::fingerprint`: código + nombre + documento) y la resolución caduca si cualquiera de los tres cambia; `aux_id` solo vale contra el contexto de la empresa y del tipo de la cuenta (si no, `RESOLUTION_INVALID`) |
 | `validation_errors` | json | `[{code, field, message, candidates?}]`: bloquean |
 | `validation_warnings` | json | Advertencias e informativas mezcladas: `[{code, level: warning|info, field, message, original?, suggested?, verified, verified_by, verified_at, bulk}]` |
 | `is_valid` | bool | `true` solo si `ready` o `imported` |
@@ -72,17 +75,39 @@ Solo se marca un paso **pendiente** (sin sesiones). Se borra con `DELETE .../not
 
 ## `third_company_external_codes`
 
-Código externo de un auxiliar (hoy el código SIGAD). `origin` (`ExternalCodeOrigin::SIGAD`) y `type`
-(`ExternalCodeType`: `PROVEEDOR`, `CONSIGNATARIO`, `EMPLEADO`, `EMISOR`) son texto: un valor nuevo es un `case`
-nuevo, sin migración. Únicos: `(company_id, origin, type, code)` — un código pertenece a un solo auxiliar — y
-`(third_company_id, origin, type)` — un auxiliar tiene un solo código por tipo. Lo escribe solo
-`ThirdCompanyExternalCodeService::assign`; la validación de filas lo lee con `mapByCode()`.
+Código externo de un auxiliar (hoy el código SIGAD), **por asociación auxiliar-cuenta**: solo sirve para resolver
+auxiliares al importar los libros de SIGAD, donde cada línea trae cuenta + código. `origin`
+(`ExternalCodeOrigin::SIGAD`) y `type` (`ExternalCodeType`: `PROVEEDOR`, `CONSIGNATARIO`, `EMPLEADO`, `EMISOR`,
+`DESEMBOLSO`, `DESEMBOLSO_POR_PAGAR`, `GENERAL`) son texto: un valor nuevo es un `case` nuevo, sin migración.
+
+| Columna | Uso |
+|---|---|
+| `node_type`, `node_id` | Cuenta mayor del código (`cuenta`\|`subcuenta` + id). Ambas null = código histórico sin cuenta. Migración `2026_12_08_100000_add_node_to_third_company_external_codes` |
+
+Reglas de unicidad (índices parciales; el CHECK `ck_ext_codes_node` exige `node_type` y `node_id` juntos o ambos null):
+
+| Índice | Aplica a | Garantiza |
+|---|---|---|
+| `uq_ext_codes_node_code` | filas con cuenta | `(company_id, origin, node_type, node_id, code)`: un código pertenece a un solo auxiliar **en esa cuenta** |
+| `uq_ext_codes_node_third` | filas con cuenta | `(third_company_id, origin, node_type, node_id)`: un auxiliar tiene a lo más un código por cuenta (N códigos en N cuentas) |
+| `uq_ext_codes_legacy_code`, `uq_ext_codes_legacy_third` | históricas (sin cuenta) | La unicidad por tipo de antes: `(company_id, origin, type, code)` y `(third_company_id, origin, type)` |
+| `idx_ext_codes_node` | consulta | `(company_id, node_type, node_id)` |
+
+Dueño único: `ThirdCompanyExternalCodeService` (`App\Services\Empresa`), con `assign(..., ?CodeNode $node)`,
+`resolve($companyId, $origin, $node, $code)`, `mapByNode`, `codeOfNode` y `attachNode` (ponerle cuenta a un código
+histórico). `mapByCode`/`codeOf` (por tipo) quedan solo para filas históricas. `CodeNode` es
+`App\Support\Imports\CodeNode`. Las importaciones por rol guardan además el nodo de su cuenta maestra
+(`ExternalCodeNodeResolver::masterNode`); la importación por cuenta usa el nodo de la sesión con `type = GENERAL`.
+El nodo sale de la sesión o de la maestra de la empresa, nunca del body.
+
+Riesgo aceptado: reasignar una cuenta maestra puede dejar un tipo con códigos en dos cuentas; estos códigos solo se
+usan en el alta del cliente aduanero.
 
 ## Tablas que la ejecución escribe (siempre vía su servicio)
 
 | Importación | Tablas tocadas | Servicio |
 |---|---|---|
-| Todas las de rol | `core_third_companies` (crea o renombra), `cont_auxiliary_accounts` (cuenta maestra), `third_company_external_codes` | `ThirdCompanyService::crearEntidad/renombrarEntidad/asegurarCuenta*`, `ThirdCompanyExternalCodeService::assign` |
+| Todas las de rol | `core_third_companies` (crea o renombra), `cont_auxiliary_accounts` (cuenta maestra), `third_company_external_codes` | `ThirdCompanyService::crearEntidad/renombrarEntidad/asegurarCuenta*`, `ThirdCompanyExternalCodeService::assign` (con `CodeNode` de la maestra) |
 | Empleados | + perfil de Nómina vacío | `EmployeeService::ensureProfile` (nunca `syncProfileFromAuxiliary`, pisa con null) |
 | Consignatarios | `aduana_agent_consignees`, representantes legales, auxiliar, `CLIENTE_NACIONAL`, código `CONSIGNATARIO` | `AduanaAgentService::storeConsignee` + `ConsigneeAuxiliarySyncService` |
 | Cualquiera con rol cliente/proveedor | `cont_accounting_imputations` (RCV heredado de los defaults de la empresa) | Hook `ThirdCompanyService::heredarCuentasRcvPorDefecto` (nunca interrumpe) |

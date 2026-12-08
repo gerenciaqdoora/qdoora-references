@@ -43,6 +43,8 @@ El asistente ya modela dependencias, pero **solo para mostrar**:
    `afterAssign()`, `members()`).
 2. `ExternalCodeType::X` e `ImportOrigin::X_IMPORT` (+ migración que recrea `origin_enum` con la lista completa;
    el `down()` borra las sesiones de ese origen). La migración la corre el usuario.
+   `afterAssign` y el `assign` del executor pasan el `CodeNode` de la cuenta maestra del rol
+   (`ExternalCodeNodeResolver::masterNode`): un código sin cuenta es un error (queda histórico).
 3. Formato `XV1 extends AuxiliaryRoleFormat` (solo `CODE`) y su espejo `listFormat('X_V1', 'Hoja')` en el portal.
 4. Clases delgadas: `XImportService`, `XImportExecutor`, `ImportXJob`, `XImportController` (copiar las de emisores).
 5. 15 rutas en `routes/api.php` dentro del grupo `admin.only` (copiar el bloque de `issuer-import`) y, si aplica,
@@ -53,6 +55,24 @@ El asistente ya modela dependencias, pero **solo para mostrar**:
    `import-wizard.utils.ts`.
 8. Pruebas: copiar `IssuerImport*Test.php` y sus fixtures; actualizar los conteos de pasos en las pruebas del
    asistente (backend y `import-wizard.utils.spec.ts`).
+
+## Resolución de fila o tipo de homónimo nuevo (importación por cuenta)
+
+1. **Valor de la resolución**: agrégalo a los tipos válidos de `AccountAuxiliaryRowNormalizer::resolution()`
+   (hoy `use_existing`, `create_new`); se sella con `fingerprint(code, name, rut)` en `for` y debe caducar si la
+   huella cambia. No guardes una resolución sin `for`.
+2. **Efecto**: en `AccountAuxiliaryRowValidator::validate()`, ramifica donde se lee `activeResolution()`.
+   Si usa una ficha, valida con `useExisting()` (empresa + tipo de la cuenta; si no, `RESOLUTION_INVALID`). Nunca
+   aceptes un `aux_id` que no esté en el contexto de la empresa.
+3. **Caso de homónimo nuevo**: emite una advertencia verificable (como `HOMONYM_CREATED`) y súmala a la lista de
+   advertencias de `EvaluatesConceptRows`; el error que lo origina debe volverse resoluble (como
+   `NAME_EXISTS_WITH_RUT`) trayendo `candidates` con `kind` y `fits_account` (`publicHits`).
+4. **Escritura**: el executor crea o vincula vía `ThirdCompanyService`/`ConceptAuxiliaryWriter` y asigna el código
+   con `assign(..., CodeNode::of(target_node_type, target_account_id))`. Nunca asocies un auxiliar de tipo contrario.
+5. **Portal**: texto en `issueLabels`, botón en `account-auxiliary-item-panel` (solo si `fits_account`) y, si hay
+   advertencia, su verificación; utilidad en `account-auxiliary-import.utils.ts` con spec.
+6. **Pruebas**: Pest de validación y ejecución del escenario; spec de la utilidad. Reinicia `queue-worker` antes de
+   probar en el entorno local con jobs.
 
 ## Importación que no es un rol de auxiliar
 

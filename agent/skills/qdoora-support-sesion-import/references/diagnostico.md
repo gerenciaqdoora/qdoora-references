@@ -18,7 +18,7 @@ por SSM (ver `qdoora-despliegue`). No copies RUT ni nombres al chat ni a informe
 
 ```php
 $rows = DB::table('import_sessions as s')
-    ->whereIn(DB::raw('s.origin::text'), ['consigneeImport', 'supplierImport', 'employeeImport', 'issuerImport'])
+    ->whereIn(DB::raw('s.origin::text'), ['consigneeImport', 'supplierImport', 'employeeImport', 'issuerImport', 'disbursementImport', 'payableDisbursementImport', 'accountAuxiliaryImport'])
     // ->where('s.company_id', 5)
     ->orderBy('s.id')
     ->get(['s.id', 's.company_id', 's.origin', 's.status', 's.format_code', 's.total_rows', 's.updated_at', 's.snapshot_path', 's.execution_log']);
@@ -66,6 +66,34 @@ foreach ([\App\Services\Aduana\ConsigneeImport\ConsigneeImportService::class, \A
 }
 ```
 
+### 4. Códigos SIGAD (solo lectura)
+
+```php
+$base = DB::table('third_company_external_codes');
+// Códigos sin cuenta (históricos): candidatos al backfill
+echo 'sin cuenta ' . json_encode((clone $base)->whereNull('node_id')->selectRaw('type, count(*) c')->groupBy('type')->pluck('c', 'type')) . PHP_EOL;
+// Huérfanos: apuntan a una cuenta que ya no existe (para subcuentas, repite con 'subcuenta' y cont_sub_accounts)
+echo 'huérfanos cuenta ' . (clone $base)->where('node_type', 'cuenta')
+    ->whereNotExists(fn ($q) => $q->select(DB::raw(1))->from('cont_accounts')->whereColumn('cont_accounts.id', 'third_company_external_codes.node_id'))->count() . PHP_EOL;
+// Auxiliares con varios códigos (N cuentas es válido; dos en la misma cuenta no puede ocurrir)
+$multi = (clone $base)->whereNotNull('node_id')->selectRaw('third_company_id, count(*) c')->groupBy('third_company_id')->havingRaw('count(*) > 1')->get();
+echo 'auxiliares con varios códigos ' . $multi->count() . ' (máx ' . ($multi->max('c') ?? 0) . ')' . PHP_EOL;
+// GENERAL sin asociación: código de la importación por cuenta que quedó sin cuenta
+echo 'GENERAL sin cuenta ' . (clone $base)->where('type', 'GENERAL')->whereNull('node_id')->count() . PHP_EOL;
+```
+
+Reporta solo conteos y tipos; no copies códigos ni auxiliares.
+
+**Backfill.** `docker exec qdoora-api php artisan aduana:backfill-external-code-nodes` (simulación: solo informa)
+y luego `... --fix` (escribe). Asigna la cuenta maestra a los códigos de rol y, a los `GENERAL`, la cuenta de la
+sesión que los importó (las cuentas extra del mismo auxiliar reciben fila propia). Informa sin cuenta maestra,
+conflictos de unicidad (no se tocan) y los que quedan como histórico. Corre la simulación primero en cada ambiente
+tras migrar y revisa los conflictos antes de `--fix`.
+
+**Gotcha del worker.** Tras cambiar código de importaciones reinicia el contenedor `queue-worker`
+(`docker restart queue-worker`, o su equivalente en el ambiente): si no, el job corre la lógica vieja y guarda
+códigos **sin cuenta**, que reaparecen en la consulta «sin cuenta».
+
 ## Cómo leer el resultado
 
 | Situación | Significado | Qué hacer |
@@ -84,7 +112,14 @@ foreach ([\App\Services\Aduana\ConsigneeImport\ConsigneeImportService::class, \A
 | `RUT_REQUIRED` (roles) | Abrir la fila: elegir una ficha candidata o escribir el RUT. Si son cientos, el portal no tiene carga masiva de RUT: es una **mejora** (ver recetas.md) |
 | `RUT_INVALID`, `DOCUMENT_INVALID` | Corregir el RUT u omitir la fila (RUT de relleno como `77777777`) |
 | `CODE_DUPLICATED`, `RUT_DUPLICATED` | Omitir una de las filas repetidas; la otra se libera sola |
-| `CODE_IN_USE`, `AUX_HAS_OTHER_CODE` | El código o el auxiliar ya están tomados en la empresa: corregir el código o omitir |
+| `CODE_IN_USE`, `AUX_HAS_OTHER_CODE` | El código está tomado en esa cuenta o el auxiliar ya tiene otro código en ella: corregir el código o omitir |
+| `NAME_EXISTS_WITH_RUT` | Cuenta de concepto, nombre ya existe con RUT: en el diálogo, «Crear ficha nueva en esta cuenta» (homónimo) o renombrar/omitir |
+| `AUXILIARY_NOT_FOUND` | Cuenta con RUT sin RUT en el archivo: elegir una ficha candidata del tipo correcto o corregir el RUT |
+| `HOMONYM_CREATED` | Verificar que la ficha de concepto nueva no es la misma que la que tiene RUT |
+| `RESOLUTION_INVALID` | La ficha elegida ya no sirve (cambió la fila o el tipo): elegir otra en el diálogo |
+| `AUX_KIND_MISMATCH` | El código es de una ficha del tipo contrario a la cuenta: corregir el código u omitir |
+| Verificación de la cuenta sin selector de tipo habilitado | Leer `force_block_reason`: `has_associations`, `master_requires` u `own_import_role`; no es un fallo, es la regla |
+| 422 al confirmar con `force_kind` | El escenario está bloqueado o `can_force` es false: no se salta forzando el tipo |
 | `NAME_DIFFERS` | Elegir "Conservar el nombre existente" o "Reemplazar por el del archivo" |
 | `BROKEN_CHARACTERS` | Verificar la sugerencia (una o en bloque) o corregir el texto (cierra la advertencia) |
 | `BRANCH_PENDING` | "Usar esta sucursal" en la fila que se importa; las demás quedan descartadas |

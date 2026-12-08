@@ -1,6 +1,6 @@
 # Portal Soporte (support-portal, Angular 21 zoneless)
 
-Una sola pantalla sirve a las cuatro importaciones: lo que cambia entre ellas se declara en un `ImportKind`.
+Una sola pantalla sirve a las siete importaciones (rutas `admin/{consignee|supplier|employee|issuer|disbursement|payable-disbursement|account-auxiliary}-import/:companyId`): lo que cambia entre ellas se declara en un `ImportKind`.
 Rutas en `src/app/app.routes.ts`: `admin/{consignee|supplier|employee|issuer}-import/:companyId` cargan
 `ConsigneeImportComponent` con `data.kind` y el resolver `consigneeImportResolver` (requisitos + sesión activa
 antes de pintar). `admin/imports/:companyId` es el asistente.
@@ -22,6 +22,22 @@ antes de pintar). `admin/imports/:companyId` es el asistente.
 | Cuentas | `consignee-import/master-account-bar/master-account-bar.component.ts` (maestra del rol y cuentas adicionales) · `master-account-assign-dialog.component.ts` (elegir cuenta del plan) · `account-warning.ts` (aviso "distinta del archivo") |
 | RCV por defecto | `supplier-import/rcv-defaults/rcv-defaults-panel.component.ts` (operación `purchase` o `sale` según el kind) · `src/app/core/services/rcv-defaults.service.ts` · `src/app/core/imports/rcv-defaults.utils.ts` |
 | Asistente | `src/modules/admin/import-wizard/` (`import-wizard.component.ts`, `import-wizard.utils.ts` con `STEP_ROUTES` código → ruta, resolver) · `src/app/core/services/import-wizard.service.ts` |
+
+## Importación por cuenta (paso 7)
+
+`src/modules/admin/account-auxiliary-import/`: `account-auxiliary-import.kind.ts`, `account-auxiliary-import.utils.ts`
+(+ spec), `account-review-step/` (paso de verificación) y `account-auxiliary-item-panel/` (diálogo de fila).
+Modelo: `src/app/core/models/account-auxiliary-import.model.ts`; formato `src/app/core/imports/cuenta-auxiliares-v1.ts`.
+
+- **Paso de verificación** (`account-review-step.component.ts`): muestra la evidencia de detección
+  (`detectedLabel(review.detected)`) y un selector de tipo (RUT / Concepto). Las opciones no permitidas quedan
+  **deshabilitadas con el motivo en texto visible** (`forceBlockLabel(review.force_block_reason, asociaciones)`),
+  no solo en `title`. Forzar un tipo distinto del actual de la cuenta pide confirmación con `ConfirmService`. Envía
+  `PUT account-check` con `{action, force_kind?}`. Ya no hay selector del «espacio» de códigos.
+- **Diálogo de fila** (`account-auxiliary-item-panel`): lista los candidatos con su tipo (`candidateKindLabel`:
+  «Con RUT» / «Concepto»); el botón de uso (`use_existing`) solo aparece si `fits_account`; «Crear ficha nueva en
+  esta cuenta» (`create_new`) y el aviso de `HOMONYM_CREATED` con su verificación. Persiste con `persist(..., resolution)`.
+- **Utilidades** (`account-auxiliary-import.utils.ts`): `detectedLabel`, `forceBlockLabel`, `candidateKindLabel`.
 
 ## Campos del `ImportKind`
 

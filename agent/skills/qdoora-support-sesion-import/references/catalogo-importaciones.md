@@ -48,7 +48,7 @@ Columnas sin destino (bodegas, contactos, ejecutivos, sector, etc.): PENDIENTE �
 | `GIRO_TOO_LONG` | error | > 40 |
 | `LEGAL_REP_REQUIRED` / `LEGAL_REP_NOT_ALLOWED` | error | Jurídica sin representante · natural con representantes |
 | `LEGAL_REP_NAME_REQUIRED` / `LEGAL_REP_RUT_INVALID` / `LEGAL_REP_EMAIL_INVALID` | error | Por representante (`legal_representatives.{i}.campo`) |
-| `CODE_IN_USE` | error | El código SIGAD (B) ya es de otro auxiliar de la empresa |
+| `CODE_IN_USE` | error | El código SIGAD (B) ya es de otro auxiliar de la empresa (en la cuenta maestra del rol; el código es por cuenta) |
 | `BRANCH_PENDING` | error | El documento aparece en varias filas activas (sucursales) y no se eligió una (`afterItemsChanged`) |
 | `BROKEN_CHARACTERS` | advertencia | Se reemplazó `�` (`N�`+número → `Nº`, resto → `Ñ`): verificar uno a uno o en bloque |
 | `ALREADY_CONSIGNEE` | info + omisión `already_consignee` | El documento ya es consignatario de la empresa |
@@ -94,8 +94,8 @@ Formato y validación en espejo: `AuxiliaryRoleFormat` (+ `ProveedoresV1`, `Empl
 | `NAME_REQUIRED` / `NAME_TOO_LONG` | error | Falta nombre · > 255 |
 | `RUT_REQUIRED` | error | Sin RUT: trae `candidates` (hasta 5 fichas de la empresa con el mismo nombre; si el nombre tiene ≥ 38 caracteres también por inicio, porque SIGAD trunca a ~40) |
 | `RUT_INVALID` | error | DV inválido o RUT de relleno |
-| `CODE_IN_USE` | error | El código ya pertenece a otro auxiliar de la empresa (mismo tipo) |
-| `AUX_HAS_OTHER_CODE` | error | El auxiliar del RUT ya tiene otro código SIGAD de ese tipo |
+| `CODE_IN_USE` | error | El código ya pertenece a otro auxiliar de la empresa en la cuenta maestra del rol |
+| `AUX_HAS_OTHER_CODE` | error | El auxiliar del RUT ya tiene otro código SIGAD en la cuenta maestra del rol |
 | `CODE_DUPLICATED` / `RUT_DUPLICATED` | error | Repetido entre filas activas del archivo (lo recalcula `afterItemsChanged` sobre toda la sesión) |
 | `NAME_DIFFERS` | advertencia | El auxiliar existe con otro nombre: elegir `keep_existing` o `replace` (`name_choice`) |
 | `BROKEN_CHARACTERS` | advertencia | Igual que consignatarios |
@@ -105,7 +105,8 @@ Formato y validación en espejo: `AuxiliaryRoleFormat` (+ `ProveedoresV1`, `Empl
 **Ejecución (`AuxiliaryRoleImportExecutor`).** Por fila, en transacción: crea el auxiliar (`crearEntidad`, RUT
 como documento 03; persona jurídica si el cuerpo del RUT ≥ 50.000.000, si no natural con el nombre dividido) o
 lo vincula (y lo renombra si `name_choice = replace`) → `role->ensureAccount` (cuenta maestra del rol) →
-código SIGAD → `role->afterAssign`.
+código SIGAD (con el `CodeNode` de la cuenta maestra del rol, `ExternalCodeNodeResolver::masterNode`) →
+`role->afterAssign`.
 
 | Rol | Maestra (`category`) | Miembro del rol | `afterAssign` | Cuenta adicional | RCV |
 |---|---|---|---|---|---|
@@ -117,6 +118,48 @@ código SIGAD → `role->afterAssign`.
 no trae la columna), `can_reassign` (un solo código, existe como cuenta mayor en el plan y la sesión está abierta),
 `target` y `impact.members_on_current_master`. Ejecutar se rechaza si `matches === false`; la barra ofrece
 "Reasignar a X" (`PUT session/{id}/master-account`), que usa `assignMasterAccount` y reevalúa las filas abiertas.
+
+---
+
+## 5–6. Desembolsos y Desembolsos por pagar — `DESEMBOLSOS_V1`
+
+Motores por rol (`DisbursementRole` → maestra `DESEMBOLSO`, `PayableDisbursementRole` → `DESEMBOLSO_POR_PAGAR`) sobre
+una base común por tipo de auxiliar. Reglas del motor por rol (código, nombre, RUT, código SIGAD por cuenta
+maestra); el de por pagar cruza por nombre y acepta RUT digitado con confirmación de ficha nueva. Origen y código
+SIGAD propios (`ExternalCodeType::DESEMBOLSO`, `DESEMBOLSO_POR_PAGAR`).
+
+---
+
+## 7. Auxiliares por cuenta — `CUENTA_AUXILIARES_V1`
+
+Importa los auxiliares de **una** cuenta mayor o subcuenta elegida (código SIGAD, nombre y, si el archivo lo trae,
+RUT/pasaporte). Antes de trabajar filas hay un paso de verificación de la cuenta (ver ciclo-de-vida.md). Clases en
+`app/Services/Aduana/AccountAuxiliaryImport/` (`AccountAuxiliaryRowValidator`, `AccountAuxiliaryRowNormalizer`,
+`AccountScenario`, `AccountAuxiliaryImportExecutor`). Las cuentas de un rol con importación propia se bloquean
+(`own_import_role`).
+
+**Códigos propios (los comunes de `CODE_*`, `NAME_*`, `RUT_*` aplican igual).**
+
+| Código | Nivel | Regla |
+|---|---|---|
+| `HOMONYM_CREATED` | advertencia (verificable) | Nueva. Existe una ficha con RUT del mismo nombre y Soporte eligió `create_new`: se crea además una ficha de concepto distinta |
+| `RESOLUTION_INVALID` | error | Nueva. La ficha de `use_existing` ya no existe, es de otra empresa o no es del tipo de la cuenta; o la resolución caducó |
+| `NAME_EXISTS_WITH_RUT` | error **resoluble** | Cuenta de concepto y el nombre ya existe como ficha con RUT: Soporte elige `create_new` (homónimo, con `HOMONYM_CREATED`), usar una ficha candidata del tipo correcto o renombrar/omitir |
+| `AUXILIARY_NOT_FOUND` | error **resoluble** | Cuenta con RUT, el archivo no trae RUT y el nombre no calza con una ficha con documento: Soporte elige una candidata |
+| `NAME_AMBIGUOUS` | error | Más de un concepto con ese nombre (trae `candidates`) |
+| `AUX_KIND_MISMATCH` | error | El código pertenece a una ficha de tipo contrario a la cuenta |
+| `AUX_HAS_OTHER_CODE` | error | Ahora se refiere a **la cuenta**: el auxiliar ya tiene otro código SIGAD en esta cuenta |
+
+**Candidatos.** Cada candidato trae `{id, rut, name, kind: 'RUT'|'CONCEPT', fits_account}`; `fits_account` es true
+si su tipo es el que exige la cuenta. Solo los que calzan se pueden usar (`use_existing`).
+
+**Unicidad de fichas (`ThirdCompanyService::validaUnicidadPorEmpresa`).** El tipo de documento distingue la ficha;
+una ficha sin documento es un concepto y su nombre solo choca con otro concepto (coincide con
+`third_company_name_unique`, que cubre solo fichas sin RUT). Un «LUIS VARGAS» de concepto y otro con RUT coexisten.
+Nunca vuelvas a buscar el nombre entre todos los terceros.
+
+**Ejecución.** Por fila: crea o vincula el auxiliar (`ConceptAuxiliaryWriter`/`ThirdCompanyService`) y asigna el
+código con el nodo de la sesión (`type GENERAL`). El tipo efectivo distinto del de la cuenta se aplica en `execute()`, antes de despachar el job y solo si hay filas listas.
 
 ---
 

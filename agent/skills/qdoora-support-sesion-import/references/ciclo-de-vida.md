@@ -82,9 +82,47 @@ impuesto IVA GENERAL de la empresa.
 
 ## Asistente de importaciones (`ImportWizardService`)
 
-- Pasos fijos en la constante `STEPS` (`code`, `order`, `title`, `description`, `origin`, `depends_on`).
+- Siete pasos fijos (consignees, providers, employees, issuers, disbursements, payable_disbursements,
+  account_auxiliaries) en la constante `STEPS` (`code`, `order`, `title`, `description`, `origin`, `depends_on`).
 - Estado por paso: `in_progress` (hay sesión abierta) > `completed` (alguna sesión importó filas según
   `execution_log`) > `pending`; `pending` + marca → `not_applicable`. `completed` y `not_applicable` cuentan como resueltos.
-- `depends_on` (hoy vacío en los cuatro pasos) marca el paso `blocked` con "Complete primero: X." **solo en la
+- `depends_on` (vacío en los pasos 1 a 6; el paso 7 `account_auxiliaries` depende de `consignees`, `providers`,
+  `employees`, `issuers`, `disbursements` y `payable_disbursements`, y es `repeatable`) marca el paso `blocked` con "Complete primero: X." **solo en la
   respuesta del asistente**: la API de la importación no lo verifica (ver recetas.md, "Requisito previo").
 - Exige Aduana activa (`ConsigneeAuxiliarySyncService::isActive`).
+
+## Importación por cuenta (paso 7): verificación de la cuenta
+
+Prefijo `v1/support/companies/{company_id}/aduana/account-auxiliary-import`. La sesión nace con la cuenta destino
+(`target_account_id` + `target_node_type`) y queda en el paso intermedio de verificación: no se trabajan filas
+hasta confirmar (`account_decision.confirmed`).
+
+**`PUT session/{id}/account-check`**: body `{action, force_kind?: 'RUT'|'CONCEPT'}` (antes llevaba además el campo del
+selector de «espacio»; ya no se acepta). `action` ∈ `continue`, `match_by_name`, `change_account`, `cancel`.
+
+**`account_review`** (en la sesión presentada): `scenario`, `blocked`, `message`, `actions`, `file_kind`,
+asociaciones de la cuenta y, nuevos:
+
+| Campo | Significado |
+|---|---|
+| `detected` | `{has_rut_column, rows_with_rut, rows_total}`: evidencia con la que se dedujo el tipo del archivo |
+| `can_force` | Soporte puede imponer el tipo de la cuenta |
+| `force_block_reason` | Si `can_force` es false: `has_associations` (la cuenta ya tiene auxiliares) · `master_requires` (la maestra exige un tipo) · `own_import_role` (el rol tiene su propia importación) |
+| `forced_kind` | El tipo ya impuesto (`RUT`\|`CONCEPT`) o null |
+
+(`account_review` perdió el campo del «espacio».)
+
+**Forzar el tipo (`force_kind`).** Se acepta solo si `can_force` y el escenario **no** está bloqueado
+(`AccountScenario::forceInfo`); si no, 422 en español con el motivo (`has_associations`, `master_requires` o rol con
+importación propia; un escenario bloqueado devuelve su mensaje). Se guarda en `account_decision.forced_kind`. Si se
+fuerza RUT sobre un archivo sin columna Rut, la sesión queda en `name_match` (cruce por nombre con fichas que ya
+tienen documento).
+
+**Precedencia del tipo efectivo** (`effectiveKind`): maestra (si exige RUT o concepto) > forzado > cuenta > archivo.
+
+**Aplicación.** El tipo efectivo (forzado) se aplica a la cuenta **al ejecutar** (`execute()`, antes de despachar el job y solo si hay filas listas), no al confirmar (cancelar no deja la cuenta
+modificada), con el servicio dueño (`cuentas|subCuentas->cambiarTipoAuxiliar`). `change_account` (cuenta sin
+asociaciones) sí cambia el tipo al confirmar. Tras confirmar se reevalúan todas las filas.
+
+**Código SIGAD de la fila.** El executor lo asigna contra el nodo de la sesión: `assign(..., type GENERAL,
+CodeNode::of($session->target_node_type, $session->target_account_id))`.
