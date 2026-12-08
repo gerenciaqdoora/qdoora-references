@@ -120,25 +120,27 @@ Cada categoría declara a qué **clases contables** puede asignarse (`cont_type_
 
 Su razón de ser es impedir asientos con la naturaleza invertida: `CLIENTE_NACIONAL` representa una deuda **a favor** de la empresa, así que solo puede vivir en una cuenta de clase **Activo**. Si el usuario la asignara a un Pasivo, toda venta centralizada quedaría con el signo contrario y el balance mentiría.
 
-| Categoría | Clases | Rol |
-|---|---|---|
-| `CLIENTE_NACIONAL` | Activo | Cuenta por cobrar de los documentos de **venta** |
-| `IVA_CREDITO_FISCAL` | Activo | IVA recuperable de las **compras** |
-| `DESEMBOLSO` | Activo | Desembolsos por rendir |
-| `PROVEEDOR_NACIONAL` | Pasivo | Cuenta por pagar de los documentos de **compra** |
-| `IVA_DEBITO_FISCAL` | Pasivo | IVA a enterar al Fisco por las **ventas** |
-| `RETE_2DA_CATEGORIA` | Pasivo | Retención de honorarios por enterar |
-| `HONORARIO_POR_PAGAR` | Pasivo | Líquido a pagar al prestador de servicios |
-| `REMUNERACIONES_POR_PAGAR` | Pasivo | Líquido a pagar de la nómina |
-| `IMPUESTO_UNICO` | Pasivo | Impuesto único de 2ª categoría retenido |
-| `LEYES_SOCIALES_PAGA_EMPLEADOR` | Pasivo | Aportes de cargo del empleador |
-| `CREDITO_SOLIDARIO_3` | Pasivo | Retención de crédito solidario |
-| `DESEMBOLSO_POR_PAGAR` | Pasivo | Desembolsos pendientes de pago |
-| `RESULTADO_EJERCICIO` | Patrimonio o Pasivo | Destino del resultado en el cierre |
-| `ASIGNACION_FAMILIAR` | Ganancia o Pérdida | Asignación familiar — recuperable del Estado, por eso admite ambas |
-| `SUELDO_BASE` · `HORA_EXTRA` · `GRATIFICACION` · `COLACION` · `MOVILIZACION` · `HORA_ATRASO` | Pérdida | Haberes de nómina, gasto del empleador |
-| `HONO` · `HONE` | Patrimonio o Ganancia | Honorarios de importación/exportación (giro de agencias de aduana) |
-| `GADE` · `GADX` | Patrimonio o Ganancia | Gastos de despacho de importación/exportación |
+| Categoría | Clases | Para qué sirve | Auxiliar exigido | Rol que concede |
+|---|---|---|---|---|
+| `CLIENTE_NACIONAL` | Activo | Cuenta por cobrar de los documentos de **venta** | Con RUT/Pasaporte | Cliente |
+| `IVA_CREDITO_FISCAL` | Activo | IVA recuperable de las **compras** | Con RUT/Pasaporte | — |
+| `DESEMBOLSO` | Activo | Desembolsos por rendir | Concepto (sin RUT) | Desembolso |
+| `PROVEEDOR_NACIONAL` | Pasivo | Cuenta por pagar de los documentos de **compra** | Con RUT/Pasaporte | Proveedor |
+| `IVA_DEBITO_FISCAL` | Pasivo | IVA a enterar al Fisco por las **ventas** | Con RUT/Pasaporte | — |
+| `RETE_2DA_CATEGORIA` | Pasivo | Retención de honorarios por enterar | Con RUT/Pasaporte | — |
+| `HONORARIO_POR_PAGAR` | Pasivo | Líquido a pagar al prestador de servicios | Con RUT/Pasaporte | Emisor |
+| `REMUNERACIONES_POR_PAGAR` | Pasivo | Líquido a pagar de la nómina | Con RUT/Pasaporte | Empleado |
+| `IMPUESTO_UNICO` | Pasivo | Impuesto único de 2ª categoría retenido | Con RUT/Pasaporte | — |
+| `LEYES_SOCIALES_PAGA_EMPLEADOR` | Pasivo | Aportes de cargo del empleador | Con RUT/Pasaporte | — |
+| `CREDITO_SOLIDARIO_3` | Pasivo | Retención de crédito solidario | Con RUT/Pasaporte | — |
+| `DESEMBOLSO_POR_PAGAR` | Pasivo | Desembolsos pendientes de pago | Con RUT/Pasaporte | Desembolso por pagar |
+| `RESULTADO_EJERCICIO` | Patrimonio o Pasivo | Destino del resultado en el cierre | Con RUT/Pasaporte | — |
+| `ASIGNACION_FAMILIAR` | Ganancia o Pérdida | Asignación familiar — recuperable del Estado, por eso admite ambas | Con RUT/Pasaporte | — |
+| `SUELDO_BASE` · `HORA_EXTRA` · `GRATIFICACION` · `COLACION` · `MOVILIZACION` · `HORA_ATRASO` | Pérdida | Haberes de nómina, gasto del empleador | Con RUT/Pasaporte | — |
+| `HONO` · `HONE` | Patrimonio o Ganancia | Honorarios de importación/exportación (giro de agencias de aduana) | Con RUT/Pasaporte | — |
+| `GADE` · `GADX` | Patrimonio o Ganancia | Gastos de despacho de importación/exportación | Concepto (sin RUT) | — |
+
+**Tipo de auxiliar y rol de cada maestra**: «Auxiliar exigido» es el tipo que la maestra impone a su cuenta mayor (igualdad exacta: con RUT/Pasaporte o de concepto, ver 1.7); «Rol que concede» es el rol del auxiliar que esa maestra otorga («—» si no concede ninguno). El detalle de roles, facetas y reglas está en 1.7.
 
 > `HONO`/`HONE`/`GADE`/`GADX` admiten Patrimonio **además de** Ganancia, y `RESULTADO_EJERCICIO` admite Pasivo **además de** Patrimonio, porque hay planes reales (ej. agencias de aduana) que no declaran ningún Tipo como Patrimonio y ubican esas cuentas bajo el Tipo que sí declararon — Pasivo o Ganancia según el caso. Desde Fase 2 (`catastro_tipos_plan_cuentas.md`) el importador ya permite declarar la clase real de cada Tipo; estrechar estas restricciones a una sola clase queda diferido a propósito (decisión D5 de `implementation_plan_fase2.md`) para no invalidar retroactivamente planes ya importados con la clase amplia.
 
@@ -150,7 +152,7 @@ Su razón de ser es impedir asientos con la naturaleza invertida: `CLIENTE_NACIO
 
 **Qué es**: la respuesta a *"¿a qué cuenta mayor, con qué auxiliar y qué centro de costo debe imputar ESTE proceso automático?"* para un tercero (RCV), la propia empresa (cuenta RCV por defecto), un impuesto de la empresa, un producto, una categoría de producto o un concepto de nómina. Es una **entidad de primera clase** con dueño polimórfico (`imputable_type` + `imputable_id`) — no una columna repetida en cada tabla de configuración. Reemplazó la tupla `(account_id, sub_account_id, auxiliary_id, cost_center_id)` que antes vivía copiada en 7 tablas distintas.
 
-**Dueño único**: solo el Service de imputaciones escribe sobre esta tabla. Ningún Service de dominio (RCV, Impuestos, Productos, Nómina) muta el registro directamente — es Service Ownership aplicado a una entidad transversal (ver regla de rechazo #4 y #11).
+**Dueño único**: solo el Service de imputaciones escribe sobre esta tabla. Ningún Service de dominio (RCV, Impuestos, Productos, Nómina) muta el registro directamente — es Service Ownership aplicado a una entidad transversal (ver regla de rechazo #4 y #12).
 
 **Un slot por dueño y propósito**: la clave es `(imputable_type, imputable_id, purpose)`, única. Cada `purpose` es un slot semántico fijo; un dueño puede tener varios propósitos (un tercero tiene hasta 4 `rcv_net_*`, uno por naturaleza y tipo de valor RCV; la empresa tiene hasta 4 `rcv_default_*`) pero nunca dos imputaciones para el mismo propósito — la segunda pisa a la primera, no la duplica.
 
@@ -171,13 +173,13 @@ Los `rcv_net_*` (dueño Tercero) son la cuenta del neto **por auxiliar**; los `r
 
 **Dueños posibles (`imputable_type`)**: Tercero, Empresa, Impuesto de la empresa, Producto, Categoría de producto y Concepto de haber/descuento. Cada `purpose` pertenece a un solo tipo de dueño; guardarlo sobre otro se rechaza.
 
-**Naturaleza de la tabla**: es **configuración reutilizable**, no un registro transaccional. No lleva borrado lógico ni `created_by`/`updated_by`, y quitar una imputación la **borra físicamente**. La ley de inmutabilidad (Leyes Universales) protege los **comprobantes ya contabilizados**: no cambian aunque la imputación que los originó cambie o se elimine. Esto no contradice la regla de rechazo #13: cuando cambian los requisitos de una cuenta, la imputación se recalcula a `needs_review`, no se borra.
+**Naturaleza de la tabla**: es **configuración reutilizable**, no un registro transaccional. No lleva borrado lógico ni `created_by`/`updated_by`, y quitar una imputación la **borra físicamente**. La ley de inmutabilidad (Leyes Universales) protege los **comprobantes ya contabilizados**: no cambian aunque la imputación que los originó cambie o se elimine. Esto no contradice la regla de rechazo #14: cuando cambian los requisitos de una cuenta, la imputación se recalcula a `needs_review`, no se borra.
 
 **Estructura mínima** (en lenguaje de negocio): tabla `cont_accounting_imputations`; clave única (dueño polimórfico + `purpose`); la cuenta mayor es el par `account_id` + `sub_account_id` (este nullable); `auxiliary_id` y `cost_center_id` opcionales; `needs_review` + `review_reason`; índice por (empresa, cuenta, subcuenta) para el reverse-lookup y por (empresa, `needs_review`) para los pendientes.
 
 **Regla de naturaleza**: todo `purpose` `rcv_*` de **venta** (neto o default) solo admite cuentas con `rcv_operation = sale`; los de **compra**, `purchase` (atributo de la sección 1.4). Se valida al guardar y se revalida al recalcular: si la cuenta deja de ser de esa naturaleza, la imputación queda `needs_review` con la glosa «La cuenta dejó de ser operativa de esta naturaleza.»
 
-**Multitenancy forzosa**: `company_id` se guarda de forma redundante — es derivable del dueño vía join polimórfico — porque sin esa columna el reverse-lookup *"¿qué configuraciones usan esta cuenta?"* no podría filtrarse por empresa sin un JOIN polimórfico. Se calcula siempre **desde el dueño**, nunca se acepta del request (regla de rechazo #2 y #12).
+**Multitenancy forzosa**: `company_id` se guarda de forma redundante — es derivable del dueño vía join polimórfico — porque sin esa columna el reverse-lookup *"¿qué configuraciones usan esta cuenta?"* no podría filtrarse por empresa sin un JOIN polimórfico. Se calcula siempre **desde el dueño**, nunca se acepta del request (regla de rechazo #2 y #13).
 
 **Qué NO entra en la tabla — dos exclusiones deliberadas, no un olvido**:
 1. **Cuentas maestras** (`account_category_id` en `cont_accounts`/`cont_sub_accounts`, ver 1.5). Se asignan **una vez por plan**, no por tercero: en toda automatización de cuenta maestra el auxiliar lo aporta el documento que gatilla el proceso (el cliente de *esa* venta, el proveedor de *esa* compra), así que no hay nada fijo que preconfigurar.
@@ -210,6 +212,48 @@ Los `rcv_net_*` (dueño Tercero) son la cuenta del neto **por auxiliar**; los `r
 - **Eliminar un default no modifica lo ya heredado** por los auxiliares: la copia es independiente.
 - **Guardar un default exige las cuentas maestras de la naturaleza** (mismo prerrequisito bloqueante que la configuración por auxiliar, más abajo).
 - El **auxiliar y el centro de costo de un default deben pertenecer a la empresa**, porque se replican a todos los auxiliares (anti-IDOR).
+
+### 1.7 Roles del auxiliar (`cont_auxiliary_roles`)
+
+**Qué es**: un **rol** responde a *"¿para qué puede usarse este auxiliar?"* (como cliente en una venta, proveedor en una compra, emisor de boletas de honorarios, empleado en una liquidación, desembolso en Tesorería). No es una columna del auxiliar ni una lista fija en el código: es un **dato del catálogo**, y se **deriva** de lo que el auxiliar tiene registrado.
+
+**El rol es un dato del catálogo**
+- Catálogo **global** (sin `company_id`): `cont_auxiliary_roles` (código, nombre, módulos requeridos, orden, activo) y `cont_auxiliary_role_facets` (qué persiste cada rol y qué módulo lo activa). `cont_account_categories.auxiliary_role_id` dice qué rol concede cada cuenta maestra (varias categorías pueden conceder el mismo rol).
+- **Un rol nuevo es una fila del catálogo.** Nunca listas fijas de roles ni de categorías de rol, ni en el backend ni en el cliente.
+
+| Rol | Cuenta maestra que lo concede | Facetas (módulo que la activa) | Módulos requeridos del rol |
+|---|---|---|---|
+| CLIENTE | `CLIENTE_NACIONAL` | ACCOUNT (Contabilidad), CONSIGNEE (Aduana) | ninguno |
+| PROVEEDOR | `PROVEEDOR_NACIONAL` | ACCOUNT | ninguno |
+| EMISOR | `HONORARIO_POR_PAGAR` | ACCOUNT | ninguno |
+| EMPLEADO | `REMUNERACIONES_POR_PAGAR` | ACCOUNT, EMPLOYEE_PROFILE (Nómina) | ninguno |
+| DESEMBOLSO | `DESEMBOLSO` | ACCOUNT | Aduana |
+| DESEMBOLSO_POR_PAGAR | `DESEMBOLSO_POR_PAGAR` | ACCOUNT | Aduana |
+
+Las demás maestras (IVA, retención, haberes de nómina, `HONO`, `HONE`, `GADE`, `GADX`, `DERECHOS_ADUANA`, etc.) **no conceden rol**.
+
+**Dónde se guarda lo que da un rol (las facetas)**
+- **ACCOUNT** (faceta principal): una fila de `cont_auxiliary_accounts` entre el auxiliar y la cuenta mayor de la maestra del rol. Dueño: `ThirdCompanyService`.
+- **CONSIGNEE**: la ficha en `aduana_agent_consignees` con tipo `CONSIGNATARIO`. Dueño: Aduana (`ConsigneeAuxiliarySyncService`). Con Aduana, Cliente y Consignatario son el mismo rol.
+- **EMPLOYEE_PROFILE**: la fila en `rem_employee_profiles` (Nómina).
+
+**Cómo se detecta (el rol NO se escribe, se deriva)**: `AuxiliaryRoleService::rolesOf()` recorre los roles **aplicables a la empresa** (un rol aplica si la empresa tiene **todos** sus módulos requeridos y **al menos un** módulo de sus facetas) y mira qué facetas del auxiliar existen. Con alguna presente el rol está tenido: con **todas** es `COMPLETE`; con faltantes, `INCOMPLETE` (con `missing_facets`).
+
+**Quién cambia un rol**
+- Siempre vía `AuxiliaryRoleService` (`grant`, `grantFacet`, `revoke`), nunca escribiendo las tablas de las facetas.
+- Quien ya gestiona otra faceta (las importaciones, la regla «consignatario ⇒ cliente») usa `grantFacet()`, nunca `grant()`.
+- **Quitar la asociación a la cuenta de una maestra que concede rol equivale a quitar el rol**: la ficha de cuentas lo bloquea («modifique los roles en ROL»). Cualquier otra cuenta se puede quitar aunque el auxiliar tenga movimientos.
+
+**Tipo de auxiliar que exige cada maestra** (`cont_account_categories.required_auxiliary_kind`, igualdad exacta)
+- Exigen auxiliar de **concepto** (sin RUT): `DESEMBOLSO`, `GADE`, `GADX`.
+- **Todas las demás** exigen auxiliar **con RUT/Pasaporte**, incluidas `IVA_DEBITO_FISCAL` e `IVA_CREDITO_FISCAL`, `ASIGNACION_FAMILIAR`, `HONO`, `HONE`, `DERECHOS_ADUANA` y las de nómina.
+- **Regla dura**: NUNCA se asigna una cuenta maestra a una cuenta mayor cuya configuración de auxiliar (con RUT / de concepto / sin auxiliar) difiera de lo que la categoría exige. Lo valida `AccountRequirementService`. Una cuenta de concepto sin RUT solo puede tener el rol Desembolso; `DESEMBOLSO_POR_PAGAR` y el resto van con RUT.
+- El motor de asientos (`AccountingEntryService`) rechaza líneas cuyo auxiliar no corresponde al tipo que exige la cuenta.
+
+**Operación y riesgos**
+- Cambiar el catálogo o `required_auxiliary_kind` exige correr **antes** `accounting:audit-master-auxiliary-kind` (con `--fix` solo tras revisar el reporte). Ese `--fix` corrige los flags de las cuentas y **QUITA las asociaciones** de auxiliares de tipo incorrecto: es borrado físico (`ThirdCompanyService::quitarAsociacionesDeCategorias`) y no se restaura con la reversa de una migración.
+- **Pendiente conocido**: reasignar una cuenta maestra a otra cuenta mayor aún borra el rol en silencio (`deleteReferenceFromAccountMaster`); debería copiar las asociaciones y mover las imputaciones.
+- Las importaciones masivas que crean estas asociaciones (y los códigos SIGAD por asociación auxiliar-cuenta) se documentan en `qdoora-support-sesion-import`, no aquí.
 
 ### 2. `COMPROBANTE` (Vouchers)
 - **Ley de Oro (Partida Doble)**: Para que un comprobante se pueda marcar como válido (Guardar/Contabilizar), la suma de todos sus **Débitos** DEBE ser matemáticamente exacta a la suma de sus **Créditos**. Descuadre de tolerancia = $0.
@@ -249,20 +293,26 @@ Si un agente constructor te hace una consulta que rompa las reglas comerciales, 
 6. **Rechaza asignar una cuenta maestra a una clase no permitida** por sus `allowed_class_codes`. Ej.: `CLIENTE_NACIONAL` en una cuenta de clase Pasivo invierte la naturaleza de todo asiento de venta — sin importar qué dígito use el Tipo en ese plan.
 7. **Rechaza convertir `trabaja_con_centro_costo` en un flag configurable por cuenta.** Es derivado: empresa con centros de costo + cuenta de resultado (clase Ganancias o Pérdidas).
 8. **Rechaza cualquier regla que decida por el dígito del código** (`substr(code, 0, 1) === '4'`, `in_array($tipo, ['1','2','3'])`, etc.). La clase contable se resuelve por plan vía `AccountPlanTypeClassMap`; el dígito es solo la llave hacia el Tipo, nunca el significado.
-8. **Rechaza mostrar el código de una Cuenta sin el relleno de ceros** en comprobantes, informes o selectores. El usuario debe ver siempre el largo de cuenta mayor.
-9. **Rechaza activar los dos flags de auxiliar** (con RUT y sin RUT) en la misma cuenta: son excluyentes.
-10. **Rechaza asumir 6 dígitos de largo de SubCuenta.** Cada plan define sus largos; el PUC estándar usa 1/2/4/6, pero una empresa puede tener otros.
-11. **Rechaza que un Service de dominio (RCV, Impuestos, Productos, Nómina) escriba directamente sobre `cont_accounting_imputations`.** Es una entidad transversal con dueño único; escribirla desde otro Service duplica la validación de auxiliar/centro de costo y rompe la fuente de verdad.
-12. **Rechaza que `company_id` de una imputación se acepte del request.** Se calcula siempre desde el dueño (`imputable`); aceptarlo del body es la brecha IDOR de la regla #2 aplicada a esta tabla.
-13. **Rechaza borrar o vaciar una imputación cuando cambia un requisito de cuenta o el flag de centro de costo de la empresa.** El comportamiento correcto es recalcular y marcar `needs_review`, nunca destruir la configuración que el usuario ya cargó.
-14. **Rechaza usar una imputación con `needs_review = true` para generar un asiento.** Es el punto de bloqueo real del ciclo de vida; contabilizar con ella sería registrar contra un dato que el propio sistema marcó como incompleto.
-15. **Rechaza pedir al usuario un dato que el `purpose` ya declara como `provides()` en tiempo de ejecución** (ej. centro de costo en `payroll_concept`, auxiliar en el impuesto IVA General). Pedirlo duplica la fuente de verdad; omitir la declaración sin pedirlo deja la imputación en revisión permanente.
-16. **Rechaza configurar un `purpose` `rcv_*` con una cuenta cuya `rcv_operation` no coincide con la naturaleza del propósito** (venta con cuenta de compra, o al revés, o sin naturaleza).
-17. **Rechaza que un default RCV acepte auxiliar o centro de costo de otra empresa:** se copia a todos los auxiliares de la empresa, así que aceptarlos de otra sería replicar un dato ajeno en cada uno.
+9. **Rechaza mostrar el código de una Cuenta sin el relleno de ceros** en comprobantes, informes o selectores. El usuario debe ver siempre el largo de cuenta mayor.
+10. **Rechaza activar los dos flags de auxiliar** (con RUT y sin RUT) en la misma cuenta: son excluyentes.
+11. **Rechaza asumir 6 dígitos de largo de SubCuenta.** Cada plan define sus largos; el PUC estándar usa 1/2/4/6, pero una empresa puede tener otros.
+12. **Rechaza que un Service de dominio (RCV, Impuestos, Productos, Nómina) escriba directamente sobre `cont_accounting_imputations`.** Es una entidad transversal con dueño único; escribirla desde otro Service duplica la validación de auxiliar/centro de costo y rompe la fuente de verdad.
+13. **Rechaza que `company_id` de una imputación se acepte del request.** Se calcula siempre desde el dueño (`imputable`); aceptarlo del body es la brecha IDOR de la regla #2 aplicada a esta tabla.
+14. **Rechaza borrar o vaciar una imputación cuando cambia un requisito de cuenta o el flag de centro de costo de la empresa.** El comportamiento correcto es recalcular y marcar `needs_review`, nunca destruir la configuración que el usuario ya cargó.
+15. **Rechaza usar una imputación con `needs_review = true` para generar un asiento.** Es el punto de bloqueo real del ciclo de vida; contabilizar con ella sería registrar contra un dato que el propio sistema marcó como incompleto.
+16. **Rechaza pedir al usuario un dato que el `purpose` ya declara como `provides()` en tiempo de ejecución** (ej. centro de costo en `payroll_concept`, auxiliar en el impuesto IVA General). Pedirlo duplica la fuente de verdad; omitir la declaración sin pedirlo deja la imputación en revisión permanente.
+17. **Rechaza configurar un `purpose` `rcv_*` con una cuenta cuya `rcv_operation` no coincide con la naturaleza del propósito** (venta con cuenta de compra, o al revés, o sin naturaleza).
+18. **Rechaza que un default RCV acepte auxiliar o centro de costo de otra empresa:** se copia a todos los auxiliares de la empresa, así que aceptarlos de otra sería replicar un dato ajeno en cada uno.
+19. **Rechaza asignar una cuenta maestra a una cuenta mayor cuyo tipo de auxiliar (con RUT / de concepto / sin auxiliar) no es el que la categoría exige** (ver 1.7).
+20. **Rechaza listas fijas de roles o de categorías de rol**, en el backend o en el cliente: un rol nuevo es una fila del catálogo.
+21. **Rechaza escribir un rol directamente en las tablas de sus facetas** (`cont_auxiliary_accounts`, `aduana_agent_consignees`, `rem_employee_profiles`) en vez de pasar por `AuxiliaryRoleService`.
+22. **Rechaza tratar el rol como una columna del auxiliar:** se deriva de las facetas que el auxiliar tiene.
+23. **Rechaza quitar la asociación de una maestra de rol sin pasar por la gestión de roles:** equivale a quitar el rol.
 
 ---
 
 ## 🔗 Skills Relacionadas
 
 - **`qdoora-new-accounting-process`** — el CÓMO técnico de contabilizar un documento (capas, resolución de cuentas, entrega al motor de asientos). Esta skill dicta el QUÉ contable; esa dicta la implementación.
+- **`qdoora-support-sesion-import`** — las importaciones masivas del Portal Soporte que crean estas asociaciones auxiliar-cuenta (y los códigos SIGAD por asociación, que se documentan allí, no aquí).
 - **`qdoora-erp-nomina-expert`** · **`qdoora-erp-customs-expert`** · **`qdoora-erp-electronic-invoicing-expert`** — reglas de negocio de los dominios que alimentan la contabilidad.
