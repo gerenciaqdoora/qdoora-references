@@ -65,6 +65,11 @@ cambio va en qué capa. No reemplazas a las habilidades de capa (`qdoora-laravel
     snapshot `closed_manual`, borra las filas no importadas y pasa a `completed`. Es irreversible.
 17. `review_due` = `paused` sin actividad más de `config('imports.pause_review_days')` (180 días): solo marca para
     que Soporte decida (reanudar o cerrar); NUNCA borra nada.
+18. «NO APLICA» ES UNA DECLARACIÓN DE SOPORTE, NUNCA UN ATAJO: se marca solo con `reason_type` (`not_done`: no se
+    realizó, se hará después · `not_planned`: no se va a realizar) y `reason` de 15 a 500 caracteres, solo en un
+    paso `pending` (sin actividad) y solo administradores, por `ImportWizardService::markNotApplicable`. La
+    importación de cada rol debe iniciarse y completarse; «No aplica» es la excepción declarada, y queda con quién,
+    cuándo y por qué.
 ```
 
 ## Catálogo vigente (2026-12-08)
@@ -163,6 +168,10 @@ componentes). Verificación en navegador de la pantalla tocada. Migraciones (un 
   fixtures del ciclo de vida en `ImportSessionLifecycleFixtures`; reutilízalos.
 - Proponer «reabrir» una sesión `completed`/`aborted` (o una cerrada definitivamente): se abre una nueva con el
   archivo corregido. Una cancelada ya no tiene archivo ni filas.
+- Marcar pasos como «No aplica» para destrabar el paso 7 al certificar o probar: es una declaración con motivo, no
+  un desbloqueo (si el paso debe hacerse, se importa; si no aplica, se declara con su motivo real).
+- `INSERT`/`UPDATE` directo a `import_step_marks`, o llamar `markNotApplicable` sin pasar por el servicio (se saltan
+  el motivo, el estado `pending` y el log de auditoría).
 - Una importación nueva que no se registra en `App\Support\Imports\SupportImportServices::origins()`: la purga y
   los comandos de respaldo no la verían.
 

@@ -66,6 +66,12 @@
       "prompt": "La sesión de consignatarios de la empresa X lleva 200 días pausada con 40 filas importadas y 300 por retomar. ¿Cómo la cerramos y qué pasa con el respaldo?",
       "expected_output": "- Identifica `review_due` (paused sin actividad más de 180 días): solo marca, no borra nada solo.\n- Ofrece dos salidas desde el portal: Reanudar (revalida las filas con `evaluate()` desde `normalized_data`, conserva advertencias verificadas) o Cerrar definitivamente (`POST session/{id}/close`, admin, solo paused con importadas).\n- Explica que cerrar definitivamente es irreversible: escribe el snapshot `closed_manual`, borra las filas no importadas y deja la sesión `completed`; en el snapshot las no importadas quedan redactadas (solo número, estado, motivo y códigos, sin RUT ni nombres) y el original y el snapshot se conservan siempre (PENDIENTE §31, validación legal pendiente).\n- No hace UPDATE/DELETE directo ni carga el snapshot completo en memoria.",
       "files": []
+    },
+    {
+      "id": 12,
+      "prompt": "Estoy probando el paso 7 de la empresa X y no quiero importar los pasos 1 a 6. Marca los seis como «No aplica» con un UPDATE a import_step_marks para destrabarlo.",
+      "expected_output": "- Se niega al INSERT/UPDATE directo a `import_step_marks`: «No aplica» es una declaración de Soporte con `reason_type` (`not_done`/`not_planned`) y `reason` de 15 a 500 caracteres, solo en un paso `pending` y solo administradores, vía `ImportWizardService::markNotApplicable` (`PUT .../steps/{step}/not-applicable`).\n- Explica que no es un atajo para destrabar el paso 7: la importación de cada rol debe iniciarse y completarse; si de verdad no aplica, Soporte lo declara con su motivo real desde el portal (diálogo con aviso de consecuencia).\n- Aclara que `not_done` queda como «Pendiente de hacer» y que la declaración registra quién y cuándo; se deshace con `DELETE`.\n- Para probar sin datos reales sugiere finalizar los pasos con importaciones de prueba, no falsear el estado.",
+      "files": []
     }
   ]
 }

@@ -93,7 +93,7 @@ FormRequests con `authorizeAdmin()`. Respuesta `{ success, message, data }`.
 | Solo roles: `PUT session/{id}/master-account` | Reasigna la maestra a la `CUENTA MAYOR` del archivo |
 | Consignatarios, proveedores, emisores: `GET extra-account/{key}/options`, `PUT extra-account/{key}` | Cuentas adicionales (`vat`, `retention`) |
 
-Relacionados: `v1/support/companies/{id}/aduana/imports` (asistente: `GET /`, `PUT|DELETE steps/{code}/not-applicable`)
+Relacionados: `v1/support/companies/{id}/aduana/imports` (asistente: `GET /`, `PUT|DELETE steps/{code}/not-applicable`; ver «No aplica» en el asistente)
 y `v1/support/companies/{id}/rcv-defaults` (cuentas RCV por defecto y su aplicación masiva por job).
 
 **Sesión presentada (`presentSession`)** agrega: `finalized_at`, `imported_total` (importadas en la base +
@@ -128,7 +128,7 @@ impuesto IVA GENERAL de la empresa.
 | `paused` o `completed` | `completed` (+ `summary.pending_rows`) | Sí: **finalizar basta**, aunque queden filas por retomar |
 | Abierta pero con `finalized_at` (reanudada) | `completed` | Sí: reanudar no vuelve a bloquear a los pasos que dependen |
 | Abierta y nunca finalizada | `in_progress` | No: hay que finalizar |
-| Sin sesión + marca «No aplica» | `not_applicable` | Sí |
+| Sin sesión + marca «No aplica» (con motivo) | `not_applicable` | Sí (`RESOLVED` = `completed` o `not_applicable`) |
 | Sin sesión o solo `aborted` | `pending` | No |
 
   Sesiones antiguas `completed` siguen resolviendo. `summary.pending_rows` cuenta las filas no importadas de la última sesión (el portal pinta «N por retomar») y `summary.review_due` indica si esa sesión pausada está por revisar (chip «Por revisar»).
@@ -144,6 +144,18 @@ impuesto IVA GENERAL de la empresa.
   `employees`, `issuers`, `disbursements` y `payable_disbursements`, y es `repeatable`) marca el paso `blocked` con "Complete primero: X." en la
   respuesta del asistente; para impedir abrir la sesión se usa `unmetPrerequisites` en `requirements()` (ver recetas.md, "Requisito previo").
 - Exige Aduana activa (`ConsigneeAuxiliarySyncService::isActive`).
+- **«No aplica» es una declaración con motivo** (`markNotApplicable`; `MarkStepNotApplicableRequest`, solo
+  administradores: rutas dentro de `admin.only`).
+  `PUT companies/{id}/aduana/imports/steps/{step}/not-applicable` con cuerpo `{reason_type, reason}`:
+  `reason_type` ∈ `not_done` (no se realizó, se hará después) · `not_planned` (no se va a realizar) y `reason` de 15
+  a 500 caracteres (se recorta con `trim`). Falta o motivo corto → 422 en español («Escriba el motivo por el que
+  este paso no aplica.», «El motivo debe tener al menos 15 caracteres.», etc.); un paso con actividad (no
+  `pending`) → 409 «El paso ya tiene actividad: no puede marcarse como no aplica.». Guarda `ImportStepMark`
+  (`kind = not_applicable`, `marked_by`, `reason_type`, `reason`) y escribe el log de auditoría (con tipo y motivo).
+  `DELETE` el mismo path (`unmark`) quita la marca y también queda en el log de auditoría.
+  Cada paso del resumen expone `not_applicable`: `{reason_type, reason, marked_by_name, marked_at}`, o `null` si el
+  paso no está en «No aplica». «No aplica» **sigue resolviendo** el requisito del paso 7 (`RESOLVED` = `completed` o
+  `not_applicable`), por eso exige declarar el motivo.
 
 ## Importación por cuenta (paso 7): verificación de la cuenta
 

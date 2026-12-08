@@ -141,6 +141,17 @@ repite las consultas):
 | `imports:redact-completed-snapshots` | Reescribe el snapshot vivo de las `completed` sin RUT ni nombres en las filas no importadas |
 | `imports:purge-closed-items` | La purga diaria (`--days=30`, `--session=ID`); `--days=0` solo en `local`/`testing` |
 
+### Pasos del asistente en «No aplica» (solo lectura)
+
+```php
+// Pasos declarados «No aplica» por empresa, con su motivo (texto libre de Soporte: no lo copies fuera del reporte)
+foreach (DB::table('import_step_marks as m')->leftJoin('users as u', 'u.id', '=', 'm.marked_by')
+    ->where('m.kind', 'not_applicable')->orderBy('m.company_id')->orderBy('m.step_code')
+    ->get(['m.company_id', 'm.step_code', 'm.reason_type', 'm.reason', 'u.name as marcado_por', 'm.updated_at']) as $m) {
+    echo implode(' | ', ['empresa ' . $m->company_id, $m->step_code, $m->reason_type ?? 'sin tipo', $m->reason ?? 'sin motivo registrado', $m->marcado_por, $m->updated_at]) . PHP_EOL;
+}
+```
+
 ### 5. Códigos SIGAD (solo lectura)
 
 ```php
@@ -183,6 +194,9 @@ códigos **sin cuenta**, que reaparecen en la consulta «sin cuenta».
 | Reanudar falla en el paso 7 | Hay otra sesión por cuenta abierta (`guardResume`) | Finalizar la otra antes de reanudar esta |
 | Varias `aborted` seguidas del mismo origen | Se reemplazó una sesión sin importadas o se canceló: `aborted` ya significa «sin archivo ni filas» | Normal; **no queda respaldo** (salvo una cancelada con el modelo anterior que importó filas: su respaldo se conserva). Si una `aborted` aún tiene respaldos vivos, `imports:delete-aborted-backups` |
 | `in_progress` con `updated_at` cercano a 30 días | La purga nocturna la pausará si ya importó filas, o la cancelará y borrará todo (`wipeSession`) si no importó ninguna | Avisar a Soporte: retomarla (cualquier edición renueva la actividad), ejecutar lo listo o finalizar |
+| Un paso del asistente figura «No aplica» sin motivo (`reason_type` y `reason` nulos; «Sin motivo registrado») | Marca anterior a la migración `2026_12_08_130000` | No la edites por SQL: pedir a Soporte que quite la marca (`DELETE .../not-applicable`) y la declare de nuevo con tipo y motivo |
+| Paso «No aplica» con `not_done` («Pendiente de hacer») | Soporte declaró que la importación no se realizó y se hará después | Seguimiento: debe importarse; el paso 7 ya está habilitado sin esos auxiliares |
+| «No aplica» rechazado (409 «El paso ya tiene actividad…») | El paso ya tiene sesión | Trabajar o cancelar la sesión; «No aplica» solo vale en un paso `pending` |
 | `ready` > 0 pero Ejecutar rechazado | Falta requisito (maestra ausente, sin RUT o distinta del archivo) | Ver `requirements` y `account_check`; resolver en la barra de cuenta |
 
 ## Código → acción en el portal

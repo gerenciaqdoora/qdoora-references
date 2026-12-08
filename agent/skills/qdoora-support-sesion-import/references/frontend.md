@@ -90,6 +90,14 @@ de avance; consulta `progress` cada 3 s; al recargar se retoma) → `paused` (se
 - **Reanudar** avisa con una notificación que se volvieron a evaluar las filas pendientes (la API las revalida).
 - **Resolver** (`consignee-import.resolver.ts`): lee `?session=ID` y, si viene, carga esa sesión
   (`api.session(companyId, id)`; paso 7 desde el asistente); si no, `api.activeSession(companyId)` (la vigente).
+- **«Marcar como no aplica»** (solo en un paso `pending`) abre `NotApplicableDialogComponent`
+  (`import-wizard/not-applicable-dialog/`): aviso de consecuencia (la importación debería iniciarse y completarse;
+  el paso «Auxiliares por cuenta» quedará habilitado sin esos auxiliares; quedan registrados el nombre y el
+  motivo), opciones «No se realizó» (`not_done`) / «No se va a realizar» (`not_planned`) y motivo obligatorio con
+  contador (`REASON_MIN` 15, `REASON_MAX` 500); «Declarar no aplica» queda deshabilitado hasta que el formulario
+  es válido. La fila del paso muestra lo declarado con `notApplicableLabel` («No se realizó · se hará después» /
+  «No se va a realizar» / «Sin motivo registrado») y, con `not_done`, el chip «Pendiente de hacer». Modelo TS:
+  `ImportStepNotApplicable`, `NotApplicableReasonType`.
 - **Asistente** (`import-wizard/`): el resumen agrega «N por retomar» (`pending_rows`) y cada cuenta del paso 7 con
   filas por retomar enlaza a la importación con `?session=ID` («Retomar (N)»).
 - **Descargas** con `window.open(url, '_blank', 'noopener')`: `SecureTabService` no existe en el Portal Soporte.

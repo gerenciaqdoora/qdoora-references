@@ -31,7 +31,7 @@ El asistente ya modela dependencias, pero **solo para mostrar**:
 3. «Completa» hoy es **finalizada**: la sesión vigente `paused`/`completed` (o reanudada tras finalizar, por
    `finalized_at`), no «todas las filas importadas». Si el negocio exige otra cosa, cambia `rawStatus()` con prueba,
    sabiendo que es la fuente única del asistente y de `unmetPrerequisites` y afecta a todos los pasos.
-4. Pruebas: `ImportWizardServiceTest`/`ImportWizardStepsTest` (estado bloqueado y desbloqueado, marca "No aplica"
+4. Pruebas: `ImportWizardServiceTest`/`ImportWizardStepsTest` (estado bloqueado y desbloqueado, marca "No aplica" con motivo (`reason_type` + `reason`)
    como resuelto) y la prueba de requisitos de la importación dependiente.
 5. Portal: el asistente ya pinta `blocked_reason` y "Depende de"; si agregaste el blocker, la pantalla de la
    importación lo muestra sola en la etapa `blocked`.

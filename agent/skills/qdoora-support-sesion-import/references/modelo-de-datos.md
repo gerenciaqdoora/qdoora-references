@@ -73,8 +73,17 @@ consignatarios (`manual`, `branch_discarded`, `inactive`) sobreviven a la reeval
 
 ## `import_step_marks`
 
-Marca "No aplica" de un paso del asistente: `company_id`, `step_code`, `marked_by`, único `(company_id, step_code)`.
-Solo se marca un paso **pendiente** (sin sesiones). Se borra con `DELETE .../not-applicable`.
+Marca "No aplica" (`kind = not_applicable`) o de cierre manual (`finished`) de un paso del asistente: `company_id`,
+`step_code`, `marked_by`, `kind`, único `(company_id, step_code)`. «No aplica» es una declaración con motivo y solo
+se marca en un paso **pendiente** (sin sesiones). Se borra con `DELETE .../not-applicable`.
+
+| Columna | Uso |
+|---|---|
+| `reason_type` | varchar(20), nullable: `not_done` (no se realizó, se hará después) · `not_planned` (no se va a realizar) |
+| `reason` | text, nullable: motivo de 15 a 500 caracteres que escribe Soporte |
+
+Migración `2026_12_08_130000_add_reason_to_import_step_marks`. Las marcas anteriores a ella tienen ambos campos en
+`NULL` y el portal las muestra como «Sin motivo registrado».
 
 ## `third_company_external_codes`
 
