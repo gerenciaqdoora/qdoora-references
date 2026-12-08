@@ -200,6 +200,13 @@ TODA acción masiva sobre las filas de una sesión de importación (reintentar f
 Una acción masiva NUNCA ejecuta la importación: deja las filas listas y el usuario pulsa Ejecutar. El log lleva solo conteos (datos personales).
 Referencia real: `retryFailed` (`ImportSessionService`) y `retryFailed()` en `consignee-import.component.ts`.
 
+### Importación por cuenta — verificación del tipo y diálogo de fila (dic-2026)
+Diseño: `docs/designs/2026-12-07-codigos-sigad-por-asociacion-y-tipo-auxiliar.md`.
+- **El paso de verificación NUNCA ofrece lo que el servidor no permite:** `can_force` y `force_block_reason` mandan. Las opciones de tipo se deshabilitan y el motivo va en texto visible bajo el selector (no en tooltip). Forzar un tipo distinto del de la cuenta pide `ConfirmService` y avisa que la cuenta cambia al ejecutar, no al confirmar.
+- **Sin selector de «espacio de códigos»:** el texto fijo «los códigos SIGAD quedarán asociados a esta cuenta» lo reemplaza. NUNCA reintroduzcas `code_space` en el cuerpo de `account-check`.
+- **El diálogo de la fila marca el desajuste de tipo y deja resolverlo:** cada candidato muestra su tipo en texto (Con RUT / Concepto) y, si no encaja con la cuenta, la razón; el botón de uso aparece solo si `fits_account`. «Crear ficha nueva» envía `resolution`; el error se mantiene visible hasta que se resuelve. Guardar sin `resolution` la elimina (el servidor solo conserva la que llega en el mismo guardado).
+- **Un solo aviso de éxito por operación** (lo emite el componente padre, no el servicio de API) y el estado nunca se comunica solo con color.
+
 ---
 
 ## 🛑 HARD REJECT — Portal Soporte
