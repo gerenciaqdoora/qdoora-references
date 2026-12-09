@@ -4,6 +4,8 @@ Todos los cambios notables de este proyecto serán documentados en este archivo.
 
 ---
 
+- [2026-12-09] docs(reglas): reimportar un paso de importación de Soporte cuando la cuenta maestra cambia de tipo de auxiliar (auxiliary_kind por sesión, única excepción a un archivo por importación)
+
 - [2026-12-08] docs(importaciones): regla de «No aplica» con motivo y pendiente §35 de validación legal de la conservación
 
 - [2026-12-08] docs(importaciones): reglas de retención y cierre de respaldos, excepción de conservación en PENDIENTE §31 y memoria
